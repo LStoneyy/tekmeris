@@ -21,6 +21,7 @@ futures = "0.3.34"
 futures-util = "0.3.34"
 hex = "0.4.3"
 htmd = "0.8.1"
+jsonschema = { version = "0.66.1", default-features = false }
 libsqlite3-sys = { version = "0.40.0", features = ["bundled"] }
 pdf-extract = "0.12.1"
 quick-xml = "0.42.0"

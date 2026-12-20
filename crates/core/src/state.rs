@@ -7,6 +7,7 @@ use crate::db::providers::ProviderRecord;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
 use crate::retrieval::{Embedder, Reranker};
 use crate::sources::{ChunkIndexer, DocumentIngestor};
+use crate::tools::ToolRegistry;
 use crate::web::SearchProvider;
 
 /// Builds an `Arc<dyn LlmProvider>` for a stored provider row. Kept
@@ -41,6 +42,8 @@ pub struct AppState {
     /// looking `search.backend` up in the `settings` table. `None`
     /// outside tests.
     pub search_override: Option<Arc<dyn SearchProvider>>,
+    /// Every tool the agent loop can hand to the model.
+    pub tools: Arc<ToolRegistry>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

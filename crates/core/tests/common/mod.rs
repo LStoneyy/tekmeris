@@ -85,6 +85,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         embedder,
         reranker,
         search_override: None,
+        tools: Arc::new(tekmeris_core::tools::ToolRegistry::builtin()),
     };
     let router = api::router(state.clone());
 

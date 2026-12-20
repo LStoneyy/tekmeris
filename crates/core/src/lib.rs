@@ -2,11 +2,13 @@ pub mod api;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod harness;
 pub mod llm;
 pub mod retrieval;
 mod serve;
 pub mod sources;
 pub mod state;
+pub mod tools;
 pub mod web;
 
 pub use config::Config;
