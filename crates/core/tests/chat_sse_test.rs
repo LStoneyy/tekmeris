@@ -145,7 +145,14 @@ async fn full_chat_sse_flow_persists_messages_and_sets_title() {
     let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(
         names,
-        vec!["message_start", "reasoning", "delta", "delta", "done"]
+        vec![
+            "message_start",
+            "reasoning",
+            "delta",
+            "delta",
+            "citations",
+            "done"
+        ]
     );
 
     let (_, start_payload) = &events[0];
@@ -346,4 +353,225 @@ async fn client_disconnect_does_not_lose_the_assistant_answer() {
     }
 
     assert_eq!(assistant_content.as_deref(), Some(expected));
+}
+
+#[tokio::test]
+async fn tool_call_persists_tool_calls_citations_and_a_tool_runs_row() {
+    let app = build(None).await;
+    let (_project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some("call-1".into()),
+            name: Some("search_sources".into()),
+            arguments_delta: r#"{"query": "Miete"}"#.into(),
+        }),
+        Ok(StreamEvent::Done {
+            finish_reason: Some("tool_calls".into()),
+            usage: None,
+        }),
+    ]);
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta("Antwort.".into())),
+        Ok(StreamEvent::Done {
+            finish_reason: Some("stop".into()),
+            usage: None,
+        }),
+    ]);
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/messages"),
+            json!({ "content": "Was gilt zur Miete?" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = body_text(resp).await;
+    let events = parse_sse(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(names.contains(&"tool_start"));
+    assert!(names.contains(&"tool_result"));
+    assert!(names.contains(&"citations"));
+    let done_pos = names.iter().position(|n| *n == "done").unwrap();
+    let tool_start_pos = names.iter().position(|n| *n == "tool_start").unwrap();
+    let tool_result_pos = names.iter().position(|n| *n == "tool_result").unwrap();
+    let citations_pos = names.iter().position(|n| *n == "citations").unwrap();
+    assert!(tool_start_pos < tool_result_pos);
+    assert!(tool_result_pos < done_pos);
+    assert!(citations_pos < done_pos);
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/chats/{chat_id}/messages")))
+        .await
+        .unwrap();
+    let messages = body_json(resp).await;
+    let messages = messages.as_array().unwrap();
+    let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
+    let tool_calls = assistant["tool_calls"].as_array().unwrap();
+    assert_eq!(tool_calls.len(), 1);
+    assert_eq!(tool_calls[0]["tool"], "search_sources");
+    assert!(assistant["citations"]["entries"].is_array());
+    let assistant_id = assistant["id"].as_str().unwrap();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/messages/{assistant_id}/tool-runs"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let runs = body_json(resp).await;
+    let runs = runs.as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["tool"], "search_sources");
+}
+
+#[tokio::test]
+async fn cancel_stops_a_slow_stream_and_persists_partial_message() {
+    let app = build(None).await;
+    let (_project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+
+    app.mock.push_stream_delayed(
+        vec![
+            Ok(StreamEvent::ContentDelta("Teil ".into())),
+            Ok(StreamEvent::ContentDelta("Antwort".into())),
+            Ok(StreamEvent::ContentDelta(" mehr".into())),
+            Ok(StreamEvent::Done {
+                finish_reason: Some("stop".into()),
+                usage: None,
+            }),
+        ],
+        Some(Duration::from_millis(60)),
+    );
+
+    let router = app.router.clone();
+    let chat_id_for_task = chat_id.clone();
+    let request_task = tokio::spawn(async move {
+        router
+            .oneshot(json_request(
+                "POST",
+                &format!("/api/chats/{chat_id_for_task}/messages"),
+                json!({ "content": "hi" }),
+            ))
+            .await
+            .unwrap()
+    });
+
+    // Give the request time to start, the turn to register itself in
+    // `running_turns`, and the first scripted delta (at ~60ms) to go out
+    // before we cancel, so there is partial text to persist.
+    tokio::time::sleep(Duration::from_millis(110)).await;
+
+    let cancel_resp = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/chats/{chat_id}/cancel"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cancel_resp.status(), StatusCode::NO_CONTENT);
+
+    let resp = request_task.await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = body_text(resp).await;
+    let events = parse_sse(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(names.contains(&"done"));
+
+    let mut assistant_content = None;
+    for _ in 0..50 {
+        let records = message_db::list_for_chat(&app.state.pool, &chat_id)
+            .await
+            .unwrap();
+        if let Some(m) = records.iter().find(|m| m.role == "assistant") {
+            assistant_content = Some(m.content.clone());
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let content = assistant_content.expect("partial assistant message should be persisted");
+    assert!(!content.is_empty());
+    assert!("Teil Antwort mehr".starts_with(&content));
+}
+
+#[tokio::test]
+async fn second_message_while_a_turn_is_running_returns_409() {
+    let app = build(None).await;
+    let (_project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+
+    app.mock.push_stream_delayed(
+        vec![
+            Ok(StreamEvent::ContentDelta("...".into())),
+            Ok(StreamEvent::Done {
+                finish_reason: Some("stop".into()),
+                usage: None,
+            }),
+        ],
+        Some(Duration::from_millis(150)),
+    );
+
+    let router = app.router.clone();
+    let chat_id_for_task = chat_id.clone();
+    let request_task = tokio::spawn(async move {
+        router
+            .oneshot(json_request(
+                "POST",
+                &format!("/api/chats/{chat_id_for_task}/messages"),
+                json!({ "content": "hi" }),
+            ))
+            .await
+            .unwrap()
+    });
+
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    let second = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/messages"),
+            json!({ "content": "hi again" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::CONFLICT);
+    let body = body_json(second).await;
+    assert_eq!(body["error"]["code"], "turn_in_progress");
+
+    let _ = request_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn cancel_on_a_chat_without_a_running_turn_returns_404() {
+    let app = build(None).await;
+    let (_project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/chats/{chat_id}/cancel"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }

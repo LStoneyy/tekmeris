@@ -96,6 +96,8 @@ pub fn router(state: AppState) -> Router {
             "/chats/{id}/messages",
             get(messages::list).post(messages::create),
         )
+        .route("/chats/{id}/cancel", post(messages::cancel))
+        .route("/messages/{id}/tool-runs", get(messages::tool_runs))
         .route(
             "/projects/{id}/sources",
             get(sources::list_for_project)

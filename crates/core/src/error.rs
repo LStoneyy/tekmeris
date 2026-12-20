@@ -15,6 +15,8 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("für diesen Chat läuft bereits ein Durchgang")]
+    TurnInProgress,
     #[error("{0}")]
     UnprocessableEntity(String),
     #[error(transparent)]
@@ -28,6 +30,7 @@ impl ApiError {
             ApiError::Unauthorized(_) => ("unauthorized", StatusCode::UNAUTHORIZED),
             ApiError::NotFound(_) => ("not_found", StatusCode::NOT_FOUND),
             ApiError::Conflict(_) => ("conflict", StatusCode::CONFLICT),
+            ApiError::TurnInProgress => ("turn_in_progress", StatusCode::CONFLICT),
             ApiError::UnprocessableEntity(_) => {
                 ("unprocessable_entity", StatusCode::UNPROCESSABLE_ENTITY)
             }

@@ -1,16 +1,23 @@
 use std::convert::Infallible;
+use std::str::FromStr;
 
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
-use futures_util::{Stream, StreamExt};
+use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
 
 use crate::db::messages::{self, MessageRecord};
-use crate::db::{chats, models, new_id, projects, providers};
+use crate::db::{chats, models, new_id, projects, providers, tool_runs as tool_runs_db, DbResult};
 use crate::error::{ApiError, ApiResult};
-use crate::llm::{ChatMessage, ChatRequest, Role, StreamEvent};
+use crate::harness::agent::{self, AgentEvent, ToolRunRecord, TurnDeps, TurnOutcome, TurnStatus};
+use crate::harness::citations::CitationEntry;
+use crate::harness::modes::Mode;
+use crate::llm::probe::ModelCapabilities;
+use crate::llm::{ChatMessage, Role};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,6 +49,33 @@ impl From<MessageRecord> for MessageResponse {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolRunResponse {
+    pub id: String,
+    pub message_id: String,
+    pub tool: String,
+    pub input: Option<Value>,
+    pub output: Option<Value>,
+    pub duration_ms: Option<i64>,
+    pub status: String,
+    pub created_at: String,
+}
+
+impl From<tool_runs_db::ToolRunRecord> for ToolRunResponse {
+    fn from(r: tool_runs_db::ToolRunRecord) -> Self {
+        Self {
+            id: r.id,
+            message_id: r.message_id,
+            tool: r.tool,
+            input: r.input,
+            output: r.output,
+            duration_ms: r.duration_ms,
+            status: r.status,
+            created_at: r.created_at,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateMessageRequest {
     pub content: String,
@@ -56,6 +90,37 @@ pub async fn list(
     chats::get(&state.pool, &chat_id).await?;
     let records = messages::list_for_chat(&state.pool, &chat_id).await?;
     Ok(Json(records.into_iter().map(Into::into).collect()))
+}
+
+pub async fn tool_runs(
+    State(state): State<AppState>,
+    Path(message_id): Path<String>,
+) -> ApiResult<Json<Vec<ToolRunResponse>>> {
+    messages::get(&state.pool, &message_id).await?;
+    let records = tool_runs_db::list_for_message(&state.pool, &message_id).await?;
+    Ok(Json(records.into_iter().map(Into::into).collect()))
+}
+
+/// Cancels the turn currently running for `chat_id`, if any. 404 when
+/// nothing is running (already finished, or never started).
+pub async fn cancel(
+    State(state): State<AppState>,
+    Path(chat_id): Path<String>,
+) -> ApiResult<StatusCode> {
+    chats::get(&state.pool, &chat_id).await?;
+    let token = {
+        let guard = state.running_turns.lock().unwrap();
+        guard.get(&chat_id).cloned()
+    };
+    match token {
+        Some(token) => {
+            token.cancel();
+            Ok(StatusCode::NO_CONTENT)
+        }
+        None => Err(ApiError::NotFound(
+            "kein laufender Durchgang für diesen Chat".into(),
+        )),
+    }
 }
 
 /// Derives a chat title from the first user message: first ~60 characters,
@@ -86,56 +151,137 @@ fn role_from_str(role: &str) -> Role {
     }
 }
 
-fn to_chat_message(record: &MessageRecord) -> ChatMessage {
-    ChatMessage::new(role_from_str(&record.role), record.content.clone())
-}
-
-#[derive(Default)]
-struct ToolCallAccum {
-    id: Option<String>,
-    name: Option<String>,
-    arguments: String,
-}
-
-fn accumulate_tool_call(
-    accum: &mut Vec<ToolCallAccum>,
-    index: usize,
-    id: Option<String>,
-    name: Option<String>,
-    arguments_delta: String,
-) {
-    while accum.len() <= index {
-        accum.push(ToolCallAccum::default());
-    }
-    let entry = &mut accum[index];
-    if id.is_some() {
-        entry.id = id;
-    }
-    if name.is_some() {
-        entry.name = name;
-    }
-    entry.arguments.push_str(&arguments_delta);
-}
-
-fn tool_calls_to_json(accum: &[ToolCallAccum]) -> Option<Value> {
-    if accum.is_empty() {
-        return None;
-    }
-    let arr: Vec<Value> = accum
+/// The prior turns of a chat the agent loop gets as history: user and
+/// assistant messages only, text as stored, empty ones skipped.
+fn history_messages(records: &[MessageRecord]) -> Vec<ChatMessage> {
+    records
         .iter()
-        .map(|t| {
-            json!({
-                "id": t.id.clone().unwrap_or_default(),
-                "name": t.name.clone().unwrap_or_default(),
-                "arguments": t.arguments,
-            })
-        })
-        .collect();
-    Some(Value::Array(arr))
+        .filter(|r| r.role == "user" || r.role == "assistant")
+        .filter(|r| !r.content.trim().is_empty())
+        .map(|r| ChatMessage::new(role_from_str(&r.role), r.content.clone()))
+        .collect()
+}
+
+/// Every citation an earlier assistant message in this chat already
+/// introduced, so labels stay stable across turns.
+fn seeded_citations_from(records: &[MessageRecord]) -> Vec<CitationEntry> {
+    let mut by_label: std::collections::HashMap<String, CitationEntry> =
+        std::collections::HashMap::new();
+    for record in records {
+        if record.role != "assistant" {
+            continue;
+        }
+        let Some(citations) = &record.citations else {
+            continue;
+        };
+        let Some(entries) = citations.get("entries").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for entry_value in entries {
+            if let Ok(entry) = serde_json::from_value::<CitationEntry>(entry_value.clone()) {
+                by_label.entry(entry.label.clone()).or_insert(entry);
+            }
+        }
+    }
+    by_label.into_values().collect()
 }
 
 fn sse_event(name: &str, payload: Value) -> Event {
     Event::default().event(name).json_data(payload).unwrap()
+}
+
+fn tool_calls_json(tool_runs: &[ToolRunRecord]) -> Option<Value> {
+    if tool_runs.is_empty() {
+        return None;
+    }
+    Some(json!(tool_runs
+        .iter()
+        .map(|r| json!({
+            "id": r.id,
+            "tool": r.tool,
+            "arguments": r.arguments,
+            "status": r.status,
+            "summary": r.summary,
+            "duration_ms": r.duration_ms,
+        }))
+        .collect::<Vec<_>>()))
+}
+
+/// Caps a stored tool result at `max_chars`, used only for `tool_runs.output`
+/// so one run-away tool response can't blow out the database row.
+fn cap_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let truncated: String = text.chars().take(max_chars).collect();
+    format!("{truncated}… (gekürzt)")
+}
+
+async fn persist_assistant_message(
+    pool: &SqlitePool,
+    chat_id: &str,
+    model_id: &str,
+    outcome: &TurnOutcome,
+) -> DbResult<MessageRecord> {
+    let tool_calls_value = tool_calls_json(&outcome.tool_runs);
+    let citations_value = json!({
+        "entries": outcome.citations,
+        "used": outcome.used_labels,
+        "unknown": outcome.unknown_labels,
+    });
+    messages::create(
+        pool,
+        chat_id,
+        "assistant",
+        &outcome.content,
+        if outcome.reasoning.is_empty() {
+            None
+        } else {
+            Some(outcome.reasoning.as_str())
+        },
+        tool_calls_value.as_ref(),
+        Some(&citations_value),
+        Some(model_id),
+    )
+    .await
+}
+
+async fn persist_tool_runs(pool: &SqlitePool, message_id: &str, tool_runs: &[ToolRunRecord]) {
+    const MAX_STORED_OUTPUT_CHARS: usize = 20_000;
+    for run in tool_runs {
+        let output_value = json!({
+            "summary": run.summary,
+            "content": cap_chars(&run.content, MAX_STORED_OUTPUT_CHARS),
+            "data": run.data,
+        });
+        let _ = tool_runs_db::create(
+            pool,
+            message_id,
+            &run.tool,
+            Some(&run.arguments),
+            Some(&output_value),
+            Some(run.duration_ms as i64),
+            &run.status,
+        )
+        .await;
+    }
+}
+
+/// Removes this chat's entry from `running_turns` once the turn's task
+/// ends, including on panic.
+struct RunningTurnGuard {
+    chat_id: String,
+    map: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
+    >,
+}
+
+impl Drop for RunningTurnGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.map.lock() {
+            guard.remove(&self.chat_id);
+        }
+    }
 }
 
 pub async fn create(
@@ -161,8 +307,8 @@ pub async fn create(
     let history = messages::list_for_chat(&state.pool, &chat_id).await?;
     let is_first_message = history.is_empty();
 
-    let mut chat_messages: Vec<ChatMessage> = history.iter().map(to_chat_message).collect();
-    chat_messages.push(ChatMessage::new(Role::User, body.content.clone()));
+    let history_for_agent = history_messages(&history);
+    let seeded_citations = seeded_citations_from(&history);
 
     let user_message = messages::create(
         &state.pool,
@@ -188,17 +334,50 @@ pub async fn create(
     let pool = state.pool.clone();
     let model_name = model.name.clone();
     let model_id_owned = model.id.clone();
+    let mode = Mode::from_str(&project.mode).unwrap_or(Mode::General);
+    let capabilities: Option<ModelCapabilities> = model
+        .capabilities
+        .as_ref()
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
 
-    // The provider is consumed and the assistant message persisted in a
-    // detached task, not in the SSE generator below: if the client drops
-    // the response (closes the tab, navigates away, ...) the generator
-    // stops being polled, but this task keeps running to completion and
-    // still saves whatever the model produced. The generator only forwards
-    // whatever comes out of the channel; sending on it never blocks the
-    // task on a gone receiver since `send` fails immediately once dropped.
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(32);
+    let cancel_token = tokio_util::sync::CancellationToken::new();
+    {
+        let mut guard = state.running_turns.lock().unwrap();
+        if guard.contains_key(&chat_id) {
+            return Err(ApiError::TurnInProgress);
+        }
+        guard.insert(chat_id.clone(), cancel_token.clone());
+    }
 
+    let turn_deps = TurnDeps {
+        state: state.clone(),
+        provider,
+        model_name,
+        capabilities,
+        project_id: project.id.clone(),
+        chat_id: chat_id.clone(),
+        mode,
+        history: history_for_agent,
+        user_content: body.content.clone(),
+        seeded_citations,
+    };
+
+    // The turn runs to completion in a detached task, not in the SSE
+    // generator below: if the client drops the response (closes the tab,
+    // navigates away, ...) the generator stops being polled, but this
+    // task keeps running and still saves whatever was produced. The
+    // generator only forwards whatever comes out of the channel; sending
+    // on it never blocks the task on a gone receiver since `send` fails
+    // immediately once dropped.
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(64);
+
+    let running_turns = state.running_turns.clone();
     tokio::spawn(async move {
+        let _guard = RunningTurnGuard {
+            chat_id: chat_id.clone(),
+            map: running_turns,
+        };
+
         let _ = tx
             .send(sse_event(
                 "message_start",
@@ -209,66 +388,26 @@ pub async fn create(
             ))
             .await;
 
-        let request = ChatRequest {
-            model: model_name,
-            messages: chat_messages,
-            ..Default::default()
-        };
+        let (agent_tx, mut agent_rx) = tokio::sync::mpsc::channel::<AgentEvent>(64);
+        let forward_tx = tx.clone();
+        let forward_task = tokio::spawn(async move {
+            while let Some(event) = agent_rx.recv().await {
+                let name = event.sse_name();
+                let payload = serde_json::to_value(&event).unwrap_or(Value::Null);
+                let _ = forward_tx.send(sse_event(name, payload)).await;
+            }
+        });
 
-        let mut content = String::new();
-        let mut reasoning = String::new();
-        let mut tool_calls: Vec<ToolCallAccum> = Vec::new();
+        let outcome = agent::run_turn(turn_deps, agent_tx, cancel_token).await;
+        let _ = forward_task.await;
 
-        match provider.chat_stream(request).await {
-            Ok(mut inner) => {
-                let mut stream_error = None;
-                while let Some(event) = inner.next().await {
-                    match event {
-                        Ok(StreamEvent::ContentDelta(text)) => {
-                            content.push_str(&text);
-                            let _ = tx.send(sse_event("delta", json!({ "text": text }))).await;
-                        }
-                        Ok(StreamEvent::ReasoningDelta(text)) => {
-                            reasoning.push_str(&text);
-                            let _ = tx
-                                .send(sse_event("reasoning", json!({ "text": text })))
-                                .await;
-                        }
-                        Ok(StreamEvent::ToolCallDelta {
-                            index,
-                            id,
-                            name,
-                            arguments_delta,
-                        }) => {
-                            accumulate_tool_call(&mut tool_calls, index, id, name, arguments_delta);
-                        }
-                        Ok(StreamEvent::Done { .. }) => {}
-                        Err(e) => {
-                            stream_error = Some(e);
-                            break;
-                        }
-                    }
-                }
+        let has_partial = !outcome.content.trim().is_empty() || !outcome.tool_runs.is_empty();
 
-                let tool_calls_value = tool_calls_to_json(&tool_calls);
-                let persisted = messages::create(
-                    &pool,
-                    &chat_id,
-                    "assistant",
-                    &content,
-                    if reasoning.is_empty() {
-                        None
-                    } else {
-                        Some(reasoning.as_str())
-                    },
-                    tool_calls_value.as_ref(),
-                    None,
-                    Some(&model_id_owned),
-                )
-                .await;
-
-                match (persisted, stream_error) {
-                    (Ok(message), None) => {
+        match &outcome.status {
+            TurnStatus::Completed | TurnStatus::StepLimit => {
+                match persist_assistant_message(&pool, &chat_id, &model_id_owned, &outcome).await {
+                    Ok(message) => {
+                        persist_tool_runs(&pool, &message.id, &outcome.tool_runs).await;
                         let _ = tx
                             .send(sse_event(
                                 "done",
@@ -276,15 +415,7 @@ pub async fn create(
                             ))
                             .await;
                     }
-                    (Ok(_), Some(e)) => {
-                        let _ = tx
-                            .send(sse_event(
-                                "error",
-                                json!({ "code": "provider_error", "message": e.to_string() }),
-                            ))
-                            .await;
-                    }
-                    (Err(db_err), _) => {
+                    Err(db_err) => {
                         let _ = tx
                             .send(sse_event(
                                 "error",
@@ -294,11 +425,47 @@ pub async fn create(
                     }
                 }
             }
-            Err(e) => {
+            TurnStatus::Cancelled => {
+                if has_partial {
+                    match persist_assistant_message(&pool, &chat_id, &model_id_owned, &outcome)
+                        .await
+                    {
+                        Ok(message) => {
+                            persist_tool_runs(&pool, &message.id, &outcome.tool_runs).await;
+                            let _ = tx
+                                .send(sse_event(
+                                    "done",
+                                    json!({ "message": MessageResponse::from(message) }),
+                                ))
+                                .await;
+                        }
+                        Err(db_err) => {
+                            let _ = tx
+                                .send(sse_event(
+                                    "error",
+                                    json!({ "code": "internal_error", "message": db_err.to_string() }),
+                                ))
+                                .await;
+                        }
+                    }
+                } else {
+                    let _ = tx
+                        .send(sse_event("done", json!({ "message": Value::Null })))
+                        .await;
+                }
+            }
+            TurnStatus::Failed(message) => {
+                if has_partial {
+                    if let Ok(persisted) =
+                        persist_assistant_message(&pool, &chat_id, &model_id_owned, &outcome).await
+                    {
+                        persist_tool_runs(&pool, &persisted.id, &outcome.tool_runs).await;
+                    }
+                }
                 let _ = tx
                     .send(sse_event(
                         "error",
-                        json!({ "code": "provider_error", "message": e.to_string() }),
+                        json!({ "code": "provider_error", "message": message.clone() }),
                     ))
                     .await;
             }
@@ -353,5 +520,36 @@ mod tests {
         assert!(title.chars().count() <= 60);
         assert!(content.starts_with(&title));
         assert!(String::from_utf8(title.into_bytes()).is_ok());
+    }
+
+    #[test]
+    fn history_messages_skips_empty_and_non_chat_roles() {
+        let records = vec![
+            MessageRecord {
+                id: "1".into(),
+                chat_id: "c".into(),
+                role: "user".into(),
+                content: "hallo".into(),
+                reasoning: None,
+                tool_calls: None,
+                citations: None,
+                model_id: None,
+                created_at: "now".into(),
+            },
+            MessageRecord {
+                id: "2".into(),
+                chat_id: "c".into(),
+                role: "assistant".into(),
+                content: "  ".into(),
+                reasoning: None,
+                tool_calls: None,
+                citations: None,
+                model_id: None,
+                created_at: "now".into(),
+            },
+        ];
+        let history = history_messages(&records);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].content, "hallo");
     }
 }

@@ -86,6 +86,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         reranker,
         search_override: None,
         tools: Arc::new(tekmeris_core::tools::ToolRegistry::builtin()),
+        running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let router = api::router(state.clone());
 

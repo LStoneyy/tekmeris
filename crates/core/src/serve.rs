@@ -107,6 +107,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         reranker,
         search_override: None,
         tools: Arc::new(crate::tools::ToolRegistry::builtin()),
+        running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     })
 }
 

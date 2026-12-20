@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use sqlx::SqlitePool;
+use tokio_util::sync::CancellationToken;
 
 use crate::db::providers::ProviderRecord;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
@@ -44,6 +46,9 @@ pub struct AppState {
     pub search_override: Option<Arc<dyn SearchProvider>>,
     /// Every tool the agent loop can hand to the model.
     pub tools: Arc<ToolRegistry>,
+    /// The agent turn currently running for a chat, keyed by chat id, so
+    /// a cancel request or a second message on the same chat can find it.
+    pub running_turns: Arc<Mutex<HashMap<String, CancellationToken>>>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

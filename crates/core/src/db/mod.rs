@@ -5,6 +5,7 @@ pub mod projects;
 pub mod providers;
 pub mod settings;
 pub mod sources;
+pub mod tool_runs;
 
 use std::str::FromStr;
 use std::time::Duration;
