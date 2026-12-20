@@ -22,10 +22,11 @@ async fn build_embedder_and_reranker(
     pool: &sqlx::SqlitePool,
     config: &Config,
 ) -> anyhow::Result<(Option<Arc<dyn Embedder>>, Option<Arc<dyn Reranker>>)> {
-    use crate::retrieval::fastembed::{FastEmbedder, FastReranker};
+    use crate::retrieval::fastembed::{confine_hf_downloads, FastEmbedder, FastReranker};
 
     let settings = db::settings::get_all(pool).await?;
     let models_dir = config.data_dir.join("models");
+    confine_hf_downloads(&models_dir);
 
     let embedding_model = settings
         .get("embedding.model")
@@ -72,6 +73,32 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
     let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
 
     let (embedder, reranker) = build_embedder_and_reranker(&pool, config).await?;
+
+    // Loading the embedding model (and, heavier still, the reranker) can
+    // take minutes the first time it has to download ~2 GB of weights.
+    // Doing that inline in the first search would hold up whatever chat
+    // triggered it for just as long, so it happens once in the
+    // background instead; `hybrid_search` already copes with an embedder
+    // or reranker that isn't ready yet.
+    if embedder.is_some() || reranker.is_some() {
+        let embedder = embedder.clone();
+        let reranker = reranker.clone();
+        tokio::spawn(async move {
+            if let Some(embedder) = &embedder {
+                if let Err(err) = embedder.embed_query("warm up").await {
+                    tracing::warn!(error = %err, "embedder warm-up failed");
+                }
+            }
+            if let Some(reranker) = &reranker {
+                if let Err(err) = reranker
+                    .rerank("warm up", vec!["warm up".to_string()])
+                    .await
+                {
+                    tracing::warn!(error = %err, "reranker warm-up failed");
+                }
+            }
+        });
+    }
 
     let indexer: Arc<dyn ChunkIndexer> = match &embedder {
         Some(embedder) => {

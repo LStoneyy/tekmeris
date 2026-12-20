@@ -397,3 +397,38 @@ async fn empty_query_is_rejected_with_422() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn hybrid_search_falls_back_to_fts_only_while_the_embedder_is_not_ready() {
+    use tekmeris_core::retrieval::mock::{HashEmbedder, NotReadyEmbedder, NotReadyReranker};
+    use tekmeris_core::retrieval::{hybrid_search, Embedder, Reranker, SearchParams};
+
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    let not_ready_embedder = NotReadyEmbedder(HashEmbedder::new(32));
+    let not_ready_reranker = NotReadyReranker;
+    assert!(!not_ready_embedder.is_ready());
+    assert!(!not_ready_reranker.is_ready());
+
+    let params = SearchParams::new(project_id, "Mietrecht");
+    let hits = hybrid_search(
+        &app.state.pool,
+        Some(&not_ready_embedder),
+        Some(&not_ready_reranker),
+        params,
+    )
+    .await
+    .unwrap();
+
+    assert!(!hits.is_empty(), "FTS alone should still find the chunk");
+    assert!(
+        hits[0].vector_rank.is_none(),
+        "vector candidates should be skipped while the embedder is not ready"
+    );
+    assert!(
+        hits[0].rerank_score.is_none(),
+        "reranking should be skipped while the reranker is not ready"
+    );
+}

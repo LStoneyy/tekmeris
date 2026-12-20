@@ -20,6 +20,14 @@ pub trait Embedder: Send + Sync {
 
     /// Embeds a single search query.
     async fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>>;
+
+    /// Whether the underlying model is loaded and can serve requests
+    /// without blocking on a download. Implementations that have nothing
+    /// to load (mocks, anything that is ready the moment it is
+    /// constructed) can keep the default.
+    fn is_ready(&self) -> bool {
+        true
+    }
 }
 
 /// Scores how relevant each of a set of documents is to a query. Higher
@@ -30,4 +38,10 @@ pub trait Reranker: Send + Sync {
     fn id(&self) -> String;
 
     async fn rerank(&self, query: &str, documents: Vec<String>) -> anyhow::Result<Vec<f32>>;
+
+    /// Whether the underlying model is loaded and can serve requests
+    /// without blocking on a download. See [`Embedder::is_ready`].
+    fn is_ready(&self) -> bool {
+        true
+    }
 }

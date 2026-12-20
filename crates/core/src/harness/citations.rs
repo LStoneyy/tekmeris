@@ -177,6 +177,7 @@ pub fn normalize_citations(text: &str, registry: &CitationRegistry) -> Normalize
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut used = Vec::new();
+    let mut used_seen = std::collections::HashSet::new();
     let mut unknown = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -205,7 +206,9 @@ pub fn normalize_citations(text: &str, registry: &CitationRegistry) -> Normalize
                         out.push('[');
                         out.push_str(&token);
                         out.push(']');
-                        used.push(token);
+                        if used_seen.insert(token.clone()) {
+                            used.push(token);
+                        }
                     } else {
                         unknown.push(token);
                     }
@@ -400,6 +403,18 @@ mod tests {
         );
         assert_eq!(normalized.used, vec!["S1", "S2"]);
         assert_eq!(normalized.unknown, vec!["S9"]);
+    }
+
+    #[test]
+    fn normalize_citations_deduplicates_used_labels_keeping_first_appearance_order() {
+        let mut registry = CitationRegistry::new();
+        registry.label_for("chunk-1", || entry("", "chunk-1"));
+        registry.label_for("chunk-2", || entry("", "chunk-2"));
+
+        let text = "Erstens [S1][S2]. Und nochmal [S2][S1].";
+        let normalized = normalize_citations(text, &registry);
+
+        assert_eq!(normalized.used, vec!["S1", "S2"]);
     }
 
     #[test]

@@ -104,6 +104,56 @@ impl Reranker for OverlapReranker {
     }
 }
 
+/// Wraps [`HashEmbedder`] but reports itself as not ready, for tests that
+/// exercise what `hybrid_search` does while a real embedder is still
+/// loading (falls back to FTS-only).
+#[derive(Debug, Clone)]
+pub struct NotReadyEmbedder(pub HashEmbedder);
+
+#[async_trait]
+impl Embedder for NotReadyEmbedder {
+    fn id(&self) -> String {
+        self.0.id()
+    }
+
+    fn dim(&self) -> usize {
+        self.0.dim()
+    }
+
+    async fn embed_passages(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.0.embed_passages(texts).await
+    }
+
+    async fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        self.0.embed_query(text).await
+    }
+
+    fn is_ready(&self) -> bool {
+        false
+    }
+}
+
+/// Wraps [`OverlapReranker`] but reports itself as not ready, for tests
+/// that exercise what `hybrid_search` does while a real reranker is
+/// still loading (keeps the RRF order instead).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NotReadyReranker;
+
+#[async_trait]
+impl Reranker for NotReadyReranker {
+    fn id(&self) -> String {
+        "not-ready".to_string()
+    }
+
+    async fn rerank(&self, query: &str, documents: Vec<String>) -> anyhow::Result<Vec<f32>> {
+        OverlapReranker.rerank(query, documents).await
+    }
+
+    fn is_ready(&self) -> bool {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

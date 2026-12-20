@@ -2,7 +2,7 @@
 //! Gated behind the `local-embeddings` feature so plain `tekmeris-core`
 //! builds and tests never need to touch ONNX or download anything.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -10,6 +10,27 @@ use async_trait::async_trait;
 use super::embed::{Embedder, Reranker};
 
 const BATCH_SIZE: usize = 32;
+
+/// Keeps model downloads anonymous and inside the data directory.
+///
+/// The download library looks for a Hugging Face token under `HF_HOME`,
+/// and without that variable under the user's home directory, and would
+/// send it along. Pointing `HF_HOME` at our own models directory (which
+/// never holds a token file) makes both lookups come back empty and also
+/// keeps the cache out of `~/.cache/huggingface`.
+///
+/// The library offers no option for this, hence the environment variable.
+/// It has to be set once at startup, before the first model is loaded.
+pub fn confine_hf_downloads(models_dir: &Path) -> PathBuf {
+    let _ = std::fs::create_dir_all(models_dir);
+    // SAFETY: called once while the state is being built, before any model
+    // is loaded; nothing else in this process reads or writes `HF_HOME`.
+    unsafe {
+        std::env::set_var("HF_HOME", models_dir);
+        std::env::remove_var("HF_TOKEN");
+    }
+    models_dir.to_path_buf()
+}
 
 fn parse_embedding_model(name: &str) -> anyhow::Result<(::fastembed::EmbeddingModel, usize)> {
     match name {
@@ -140,6 +161,13 @@ impl Embedder for FastEmbedder {
         })
         .await?
     }
+
+    fn is_ready(&self) -> bool {
+        self.inner
+            .lock()
+            .expect("fastembed mutex poisoned")
+            .is_some()
+    }
 }
 
 pub struct FastReranker {
@@ -194,11 +222,30 @@ impl Reranker for FastReranker {
         })
         .await?
     }
+
+    fn is_ready(&self) -> bool {
+        self.inner
+            .lock()
+            .expect("fastembed mutex poisoned")
+            .is_some()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confine_hf_downloads_creates_an_empty_dir_with_no_token_file() {
+        let tmp =
+            std::env::temp_dir().join(format!("tekmeris-hf-confine-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let safe_home = confine_hf_downloads(&tmp);
+        assert!(safe_home.starts_with(&tmp));
+        assert!(safe_home.is_dir());
+        assert!(!safe_home.join("token").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn parses_known_embedding_model_names() {

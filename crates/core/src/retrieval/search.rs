@@ -90,6 +90,14 @@ pub fn build_fts_match(query: &str) -> Option<String> {
     Some(tokens.join(" OR "))
 }
 
+/// Maps a raw reranker logit onto `0..1` so the UI can show it as a
+/// relevance bar. The reranker itself keeps returning raw logits (e.g.
+/// `5.9`, `-8.6`) in [`SearchHit::rerank_score`]; only the public `score`
+/// field gets this treatment.
+fn sigmoid(x: f32) -> f32 {
+    1.0 / (1.0 + (-x).exp())
+}
+
 /// Reciprocal rank fusion over any number of ranked id lists. Items
 /// present in more than one list accumulate a score from each. Ties are
 /// broken by first appearance across the lists, so the fusion is
@@ -284,7 +292,7 @@ pub async fn hybrid_search(
         None => Vec::new(),
     };
 
-    let vector_ids = match embedder {
+    let vector_ids = match embedder.filter(|e| e.is_ready()) {
         Some(embedder) => {
             vector_candidate_ids(
                 pool,
@@ -321,13 +329,13 @@ pub async fn hybrid_search(
         .collect();
 
     if params.use_reranker {
-        if let Some(reranker) = reranker {
+        if let Some(reranker) = reranker.filter(|r| r.is_ready()) {
             let docs: Vec<String> = hits.iter().map(|h| h.chunk.text.clone()).collect();
             if !docs.is_empty() {
                 let scores = reranker.rerank(&params.query, docs).await?;
                 for (hit, score) in hits.iter_mut().zip(scores) {
                     hit.rerank_score = Some(score);
-                    hit.score = score;
+                    hit.score = sigmoid(score);
                 }
                 hits.sort_by(|a, b| {
                     b.score
@@ -399,6 +407,13 @@ mod tests {
         assert!(expr.contains("\"and\""));
         assert!(expr.contains("\"near\""));
         assert!(expr.contains("\"baz\""));
+    }
+
+    #[test]
+    fn sigmoid_maps_raw_logits_into_zero_one() {
+        assert!((sigmoid(0.0) - 0.5).abs() < 1e-6);
+        assert!(sigmoid(5.9) > 0.99);
+        assert!(sigmoid(-8.6) < 0.01);
     }
 
     #[test]

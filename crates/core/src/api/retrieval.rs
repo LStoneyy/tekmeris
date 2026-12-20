@@ -59,11 +59,13 @@ pub async fn search(
 pub struct EmbedderStatus {
     pub id: String,
     pub dim: usize,
+    pub ready: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct RerankerStatus {
     pub id: String,
+    pub ready: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +74,11 @@ pub struct RetrievalStatusResponse {
     pub reranker: Option<RerankerStatus>,
     pub indexed_chunks: i64,
     pub total_chunks: i64,
+    /// Whether a configured embedder or reranker is still loading (e.g.
+    /// downloading weights on first use), so the UI can show that search
+    /// is temporarily running FTS-only / without reranking instead of
+    /// looking like it found nothing.
+    pub loading: bool,
 }
 
 /// `GET /retrieval/status`
@@ -84,17 +91,22 @@ pub async fn status(State(state): State<AppState>) -> ApiResult<Json<RetrievalSt
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
 
+    let embedder_loading = state.embedder.as_ref().is_some_and(|e| !e.is_ready());
+    let reranker_loading = state.reranker.as_ref().is_some_and(|r| !r.is_ready());
+
     Ok(Json(RetrievalStatusResponse {
         embedder: state.embedder.as_ref().map(|e| EmbedderStatus {
             id: e.id(),
             dim: e.dim(),
+            ready: e.is_ready(),
         }),
-        reranker: state
-            .reranker
-            .as_ref()
-            .map(|r| RerankerStatus { id: r.id() }),
+        reranker: state.reranker.as_ref().map(|r| RerankerStatus {
+            id: r.id(),
+            ready: r.is_ready(),
+        }),
         indexed_chunks,
         total_chunks,
+        loading: embedder_loading || reranker_loading,
     }))
 }
 
