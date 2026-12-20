@@ -1,0 +1,18 @@
+# Minimale SearXNG-Konfiguration für Tekmeris. Alles Übrige kommt aus den
+# Standardeinstellungen. Der Schlüssel für Sitzungen steht bewusst nicht
+# hier, sondern kommt über die Umgebungsvariable SEARXNG_SECRET; mit dem
+# Platzhalter unten verweigert SearXNG den Start.
+use_default_settings: true
+
+general:
+  instance_name: "tekmeris-searxng"
+
+server:
+  secret_key: "ultrasecretkey"
+  limiter: false
+  image_proxy: false
+
+search:
+  formats:
+    - html
+    - json

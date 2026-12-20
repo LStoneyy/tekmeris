@@ -11,4 +11,4 @@ pub use fallback::FallbackIngestor;
 pub use ingest::{
     Block, DocumentIngestor, ExtractedDocument, ExtractedPage, IngestError, SourceKind,
 };
-pub use service::{ChunkIndexer, NoopIndexer};
+pub use service::{fail_interrupted_sources, ChunkIndexer, NoopIndexer};

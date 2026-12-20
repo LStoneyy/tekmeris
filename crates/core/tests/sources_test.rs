@@ -7,7 +7,7 @@ use axum::http::{header, Request, StatusCode};
 use serde_json::json;
 use tower::ServiceExt;
 
-use common::{body_bytes, body_json, build};
+use common::{body_bytes, body_json, build, build_without_embedder, TestApp};
 
 fn get_request(uri: &str) -> Request<Body> {
     Request::builder()
@@ -163,7 +163,7 @@ fn minimal_docx(paragraphs: &[&str]) -> Vec<u8> {
 /// (or a short deadline is hit), so tests don't race the background
 /// ingestion task spawned by the upload endpoint itself.
 async fn wait_for_terminal_status(app: &common::TestApp, source_id: &str) -> serde_json::Value {
-    for _ in 0..200 {
+    for _ in 0..800 {
         let resp = app
             .router
             .clone()
@@ -498,4 +498,170 @@ async fn source_file_route_serves_the_original_bytes() {
     );
     let bytes = body_bytes(resp).await;
     assert_eq!(bytes.to_vec(), original);
+}
+
+/// Uploads `files` concurrently (each on its own task, none awaiting the
+/// previous one's background ingest), then waits for every resulting
+/// source to leave `pending`/`processing`. Returns the terminal body for
+/// each, in the same order as `files`.
+async fn upload_concurrently_and_wait(
+    app: &TestApp,
+    project_id: &str,
+    files: Vec<(&'static str, Vec<u8>)>,
+) -> Vec<serde_json::Value> {
+    let uploads = files.into_iter().map(|(filename, bytes)| {
+        let router = app.router.clone();
+        let uri = format!("/api/projects/{project_id}/sources");
+        tokio::spawn(async move {
+            let resp = router
+                .oneshot(multipart_request(&uri, filename, &bytes))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::CREATED, "upload of {filename}");
+            body_json(resp).await["id"].as_str().unwrap().to_string()
+        })
+    });
+    let source_ids: Vec<String> = futures::future::join_all(uploads)
+        .await
+        .into_iter()
+        .map(|r| r.unwrap())
+        .collect();
+
+    let waits = source_ids
+        .iter()
+        .map(|id| wait_for_terminal_status(app, id));
+    futures::future::join_all(waits).await
+}
+
+#[tokio::test]
+async fn concurrent_uploads_all_reach_ready_with_embedder() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("a.md", b"# Eins\n\nErster Inhalt zum Indexieren.".to_vec()),
+        ("b.md", b"# Zwei\n\nZweiter Inhalt zum Indexieren.".to_vec()),
+        ("c.txt", b"Dritter Inhalt als reiner Text.".to_vec()),
+        ("d.txt", b"Vierter Inhalt als reiner Text.".to_vec()),
+    ];
+
+    let bodies = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        upload_concurrently_and_wait(&app, &project_id, files),
+    )
+    .await
+    .expect("all concurrent sources should reach a terminal status within 20s");
+
+    for body in bodies {
+        assert_eq!(body["status"], "ready", "source should be ready: {body}");
+        assert!(body["chunk_count"].as_i64().unwrap() > 0);
+    }
+}
+
+#[tokio::test]
+async fn concurrent_uploads_all_reach_ready_without_embedder() {
+    let app = build_without_embedder(None).await;
+    let project_id = create_project(&app).await;
+
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("a.md", b"# Eins\n\nErster Inhalt zum Indexieren.".to_vec()),
+        ("b.md", b"# Zwei\n\nZweiter Inhalt zum Indexieren.".to_vec()),
+        ("c.txt", b"Dritter Inhalt als reiner Text.".to_vec()),
+        ("d.txt", b"Vierter Inhalt als reiner Text.".to_vec()),
+    ];
+
+    let bodies = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        upload_concurrently_and_wait(&app, &project_id, files),
+    )
+    .await
+    .expect("all concurrent sources should reach a terminal status within 20s");
+
+    for body in bodies {
+        assert_eq!(body["status"], "ready", "source should be ready: {body}");
+        assert!(body["chunk_count"].as_i64().unwrap() > 0);
+    }
+}
+
+/// A source with no stored file makes `ingest_source` return an `Err`
+/// (not panic); `spawn_ingest` must still turn that into a `failed`
+/// status with the error message, instead of leaving it in `processing`
+/// forever.
+#[tokio::test]
+async fn ingest_error_marks_source_failed_instead_of_leaving_it_processing() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let source =
+        tekmeris_core::db::sources::create(&app.state.pool, &project_id, "text", "No file", None)
+            .await
+            .unwrap();
+
+    tekmeris_core::sources::service::spawn_ingest(app.state.clone(), source.id.clone());
+
+    let body = wait_for_terminal_status(&app, &source.id).await;
+    assert_eq!(body["status"], "failed");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("has no stored file"),
+        "unexpected error: {body}"
+    );
+}
+
+/// Simulates a crashed/restarted process: a source left in `processing`
+/// (no background task will ever come back to it) must be swept to
+/// `failed` with the German "interrupted" message the next time the app
+/// starts up.
+#[tokio::test]
+async fn fail_interrupted_sources_resets_stale_pending_and_processing_rows() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let pending =
+        tekmeris_core::db::sources::create(&app.state.pool, &project_id, "text", "Pending", None)
+            .await
+            .unwrap();
+    let processing = tekmeris_core::db::sources::create(
+        &app.state.pool,
+        &project_id,
+        "text",
+        "Processing",
+        None,
+    )
+    .await
+    .unwrap();
+    tekmeris_core::db::sources::set_status(&app.state.pool, &processing.id, "processing", None)
+        .await
+        .unwrap();
+    let ready =
+        tekmeris_core::db::sources::create(&app.state.pool, &project_id, "text", "Ready", None)
+            .await
+            .unwrap();
+    tekmeris_core::db::sources::set_status(&app.state.pool, &ready.id, "ready", None)
+        .await
+        .unwrap();
+
+    let affected = tekmeris_core::sources::fail_interrupted_sources(&app.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(affected, 2);
+
+    for id in [&pending.id, &processing.id] {
+        let record = tekmeris_core::db::sources::get(&app.state.pool, id)
+            .await
+            .unwrap();
+        assert_eq!(record.status, "failed");
+        assert_eq!(
+            record.error.as_deref(),
+            Some("Verarbeitung wurde unterbrochen. Bitte erneut versuchen.")
+        );
+    }
+
+    let ready_record = tekmeris_core::db::sources::get(&app.state.pool, &ready.id)
+        .await
+        .unwrap();
+    assert_eq!(ready_record.status, "ready");
+    assert_eq!(ready_record.error, None);
 }

@@ -49,6 +49,14 @@ Log. Mit gesetztem `TEKMERIS_TOKEN` wird genau dieser Wert verwendet.
 Der Healthcheck fragt `GET /api/health` ab; `docker compose ps` zeigt den
 Status an.
 
+Zwei weitere Dienste sind optional und starten nur über ein Profil: `docker
+compose --profile search up -d --build` für die lokale Suche (SearXNG,
+Konfiguration unter `docker/searxng/settings.yml`) und `docker compose
+--profile docling up -d --build` für die Dokumentenkonvertierung (Docling).
+Beide sind nur im Compose-Netz erreichbar; in den Einstellungen der App werden
+`http://searxng:8080` und `http://docling:5001` eingetragen. Für SearXNG muss
+`SEARXNG_SECRET` gesetzt sein, zum Beispiel mit `openssl rand -hex 32`.
+
 ## Eval
 
 `crates/eval` misst, wie zuverlässig eine Antwort tatsächlich die richtige

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
+use futures::FutureExt;
 use serde_json::json;
 use sqlx::SqlitePool;
 
@@ -108,13 +109,38 @@ pub async fn create_upload_source(
         .map_err(UploadError::from)
 }
 
-/// Spawns `ingest_source` on the background runtime, logging (but not
-/// propagating) any error so a slow or failing ingest never blocks or
-/// crashes the request that created the source.
+/// German message recorded on a source that a crashed/restarted process
+/// left behind in `pending`/`processing`, or whose ingest task panicked
+/// outright: there is no earlier error to show, so this says why it
+/// stopped instead of leaving the source stuck forever.
+pub const INTERRUPTED_MESSAGE: &str = "Verarbeitung wurde unterbrochen. Bitte erneut versuchen.";
+
+/// Spawns `ingest_source` on the background runtime. However it ends -
+/// `Ok`, `Err`, or a panic - the source is guaranteed to leave `pending`/
+/// `processing` behind: on `Err` it's marked `failed` with that error, and
+/// a panic (caught so it can't take the runtime down) is treated the same
+/// way, recorded as `INTERRUPTED_MESSAGE` since the panic message itself
+/// isn't something a user should see.
 pub fn spawn_ingest(state: AppState, source_id: String) {
     tokio::spawn(async move {
-        if let Err(err) = ingest_source(&state, &source_id).await {
-            tracing::error!(error = %err, source_id, "ingest_source failed");
+        let result = std::panic::AssertUnwindSafe(ingest_source(&state, &source_id))
+            .catch_unwind()
+            .await;
+        let failure = match result {
+            Ok(Ok(())) => None,
+            Ok(Err(err)) => Some(err.to_string()),
+            Err(_panic) => {
+                tracing::error!(source_id, "ingest_source panicked");
+                Some(INTERRUPTED_MESSAGE.to_string())
+            }
+        };
+        if let Some(message) = failure {
+            tracing::error!(error = %message, source_id, "ingest_source failed");
+            if let Err(err) =
+                sources::set_status(&state.pool, &source_id, "failed", Some(&message)).await
+            {
+                tracing::error!(error = %err, source_id, "failed to record ingest failure");
+            }
         }
     });
 }
@@ -122,7 +148,9 @@ pub fn spawn_ingest(state: AppState, source_id: String) {
 /// Runs the full ingest pipeline for an already-stored source: extract,
 /// chunk, replace its chunks, index, and record the resulting status.
 /// Exposed separately from `spawn_ingest` so tests can await it and see
-/// the final status deterministically.
+/// the final status deterministically. Leaves the source in `processing`
+/// on `Err`; `spawn_ingest` (not this function) is what turns that into
+/// `failed`, so callers awaiting this directly must do the same.
 pub async fn ingest_source(state: &AppState, source_id: &str) -> anyhow::Result<()> {
     let source = sources::get(&state.pool, source_id).await?;
     let kind = SourceKind::from_db_str(&source.kind)
@@ -158,9 +186,31 @@ pub async fn ingest_source(state: &AppState, source_id: &str) -> anyhow::Result<
     Ok(())
 }
 
+/// Marks every source still `pending`/`processing` as `failed`. Meant to
+/// run once at startup: those statuses only exist while a background
+/// ingest task is in flight, so if one is seen when the process starts,
+/// the previous run crashed or was killed mid-ingest and the task is
+/// never coming back to finish it.
+pub async fn fail_interrupted_sources(pool: &SqlitePool) -> anyhow::Result<u64> {
+    let result = sqlx::query(
+        "UPDATE sources SET status = 'failed', error = ?1 WHERE status IN ('pending', 'processing')",
+    )
+    .bind(INTERRUPTED_MESSAGE)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+    use crate::db::{init_test_pool, projects};
+    use crate::llm::{LlmProvider, MockProvider};
+    use crate::state::ProviderFactory;
+    use crate::tools::ToolRegistry;
 
     #[test]
     fn stored_extension_matches_detected_kind() {
@@ -168,5 +218,132 @@ mod tests {
         assert_eq!(stored_extension(SourceKind::Docx), "docx");
         assert_eq!(stored_extension(SourceKind::Markdown), "md");
         assert_eq!(stored_extension(SourceKind::Text), "txt");
+    }
+
+    /// Always panics, so `index_source` stands in for whatever real bug
+    /// (or future change) might make a step of `ingest_source` panic
+    /// instead of returning an `Err`.
+    #[derive(Debug, Default, Clone, Copy)]
+    struct PanickingIndexer;
+
+    #[async_trait]
+    impl ChunkIndexer for PanickingIndexer {
+        async fn index_source(&self, _pool: &SqlitePool, _source_id: &str) -> anyhow::Result<()> {
+            panic!("boom: simulated indexer panic");
+        }
+
+        async fn remove_source(&self, _pool: &SqlitePool, _source_id: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    async fn test_state(pool: SqlitePool, indexer: Arc<dyn ChunkIndexer>) -> AppState {
+        let mock = Arc::new(MockProvider::new());
+        let provider_factory: ProviderFactory =
+            Arc::new(move |_record| mock.clone() as Arc<dyn LlmProvider>);
+        AppState {
+            pool,
+            token: None,
+            provider_factory,
+            http_client: reqwest::Client::new(),
+            cors_origins: Vec::new(),
+            ingestor: Arc::new(crate::sources::FallbackIngestor),
+            indexer,
+            files_dir: std::env::temp_dir(),
+            embedder: None,
+            reranker: None,
+            search_override: None,
+            tools: Arc::new(ToolRegistry::builtin()),
+            running_turns: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// `ingest_source` returning `Err` (here: a source whose `file_path`
+    /// was never set) must still leave the source `failed` with that
+    /// error, not stuck in `processing` forever.
+    #[tokio::test]
+    async fn spawn_ingest_marks_source_failed_on_error() {
+        let pool = init_test_pool().await;
+        let project = projects::create(&pool, "p", "research", None, None, None)
+            .await
+            .unwrap();
+        let source = sources::create(&pool, &project.id, "text", "No file", None)
+            .await
+            .unwrap();
+        let state = test_state(pool.clone(), Arc::new(NoopIndexer)).await;
+
+        spawn_ingest(state.clone(), source.id.clone());
+
+        for _ in 0..200 {
+            let record = sources::get(&pool, &source.id).await.unwrap();
+            if record.status == "failed" {
+                assert!(record.error.unwrap().contains("has no stored file"));
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("source never reached failed status");
+    }
+
+    /// A panic anywhere inside `ingest_source` must be caught and turned
+    /// into a `failed` status with `INTERRUPTED_MESSAGE`, instead of
+    /// taking the whole background task down silently and leaving the
+    /// source in `processing` forever.
+    #[tokio::test]
+    async fn spawn_ingest_marks_source_failed_on_panic() {
+        let pool = init_test_pool().await;
+        let project = projects::create(&pool, "p", "research", None, None, None)
+            .await
+            .unwrap();
+        let source = sources::create(&pool, &project.id, "text", "note", None)
+            .await
+            .unwrap();
+        sources::set_file_path(&pool, &source.id, "irrelevant.txt")
+            .await
+            .unwrap();
+        let state = test_state(pool.clone(), Arc::new(PanickingIndexer)).await;
+        let abs_path = state.files_dir.join("irrelevant.txt");
+        tokio::fs::write(&abs_path, b"hello").await.unwrap();
+
+        spawn_ingest(state.clone(), source.id.clone());
+
+        for _ in 0..200 {
+            let record = sources::get(&pool, &source.id).await.unwrap();
+            if record.status == "failed" {
+                assert_eq!(record.error.as_deref(), Some(INTERRUPTED_MESSAGE));
+                let _ = tokio::fs::remove_file(&abs_path).await;
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let _ = tokio::fs::remove_file(&abs_path).await;
+        panic!("source never reached failed status");
+    }
+
+    #[tokio::test]
+    async fn fail_interrupted_sources_only_touches_pending_and_processing() {
+        let pool = init_test_pool().await;
+        let project = projects::create(&pool, "p", "research", None, None, None)
+            .await
+            .unwrap();
+        let pending = sources::create(&pool, &project.id, "text", "Pending", None)
+            .await
+            .unwrap();
+        let ready = sources::create(&pool, &project.id, "text", "Ready", None)
+            .await
+            .unwrap();
+        sources::set_status(&pool, &ready.id, "ready", None)
+            .await
+            .unwrap();
+
+        let affected = fail_interrupted_sources(&pool).await.unwrap();
+        assert_eq!(affected, 1);
+
+        let pending = sources::get(&pool, &pending.id).await.unwrap();
+        assert_eq!(pending.status, "failed");
+        assert_eq!(pending.error.as_deref(), Some(INTERRUPTED_MESSAGE));
+
+        let ready = sources::get(&pool, &ready.id).await.unwrap();
+        assert_eq!(ready.status, "ready");
     }
 }

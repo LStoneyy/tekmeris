@@ -19,20 +19,26 @@ services:
       start_period: 5s
       retries: 3
 
-  # Phase 2: lokale Suche über SearXNG, wird von der Recherche-Funktion
-  # angesprochen.
-  # searxng:
-  #   image: searxng/searxng:latest
-  #   restart: unless-stopped
-  #   ports:
-  #     - "${SEARXNG_PORT:-8081}:8080"
-  #   volumes:
-  #     - ./searxng:/etc/searxng
+  # Lokale Suche über SearXNG für die Recherche-Funktion. Optional, läuft
+  # nur mit `docker compose --profile search up -d --build`.
+  searxng:
+    image: searxng/searxng:latest
+    profiles: ["search"]
+    restart: unless-stopped
+    # Kein veröffentlichter Port: nur Tekmeris erreicht die Suche im
+    # Compose-Netz. In den App-Einstellungen eintragen: http://searxng:8080
+    # SEARXNG_SECRET muss gesetzt sein (z. B. `openssl rand -hex 32`),
+    # sonst startet SearXNG nicht.
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
 
-  # Phase 2: Dokumentenkonvertierung (PDF, Office, etc.) für den
-  # Literatur-Import.
-  # docling:
-  #   image: ghcr.io/docling-project/docling-serve:latest
-  #   restart: unless-stopped
-  #   ports:
-  #     - "${DOCLING_PORT:-5001}:5001"
+  # Dokumentenkonvertierung (PDF, Office, etc.) für den Literatur-Import.
+  # Optional, läuft nur mit `docker compose --profile docling up -d --build`.
+  docling:
+    image: ghcr.io/docling-project/docling-serve:latest
+    profiles: ["docling"]
+    restart: unless-stopped
+    # Kein veröffentlichter Port. In den App-Einstellungen eintragen:
+    # http://docling:5001

@@ -5,7 +5,7 @@ use tokio::net::TcpListener;
 use crate::config::Config;
 use crate::llm::http_client;
 use crate::retrieval::{self, vector, Embedder, Reranker};
-use crate::sources::{ChainIngestor, ChunkIndexer, NoopIndexer};
+use crate::sources::{self, ChainIngestor, ChunkIndexer, NoopIndexer};
 use crate::state::{self, AppState};
 use crate::{api, db};
 
@@ -71,6 +71,12 @@ async fn build_embedder_and_reranker(
 pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(config).await?;
+    // Any source still `pending`/`processing` here belongs to a run that
+    // crashed or was killed mid-ingest: its background task is gone and
+    // nothing will ever move it past that status on its own.
+    if let Err(err) = sources::fail_interrupted_sources(&pool).await {
+        tracing::error!(error = %err, "failed to mark interrupted sources as failed");
+    }
     let http_client = http_client::build_client(http_client::HttpTimeouts::default());
     let provider_factory = state::default_provider_factory(http_client.clone());
     let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));

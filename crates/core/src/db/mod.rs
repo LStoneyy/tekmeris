@@ -25,6 +25,20 @@ pub fn now_rfc3339() -> String {
 
 /// Creates the data directories, opens the SQLite pool (WAL, foreign keys
 /// on) and runs pending migrations.
+///
+/// Capped at a single connection on purpose: SQLite only ever allows one
+/// writer at a time, and two pooled connections both running a plain
+/// (deferred) transaction can each acquire a read lock and then fail to
+/// upgrade to a write lock, which SQLite reports as "database is locked"
+/// (`SQLITE_BUSY`) *immediately*, without honouring `busy_timeout` - this
+/// is a lock-upgrade conflict, not a plain busy wait, so the timeout never
+/// gets a chance to retry it. Concurrent ingests of several sources used
+/// to hit exactly that and leave a source stuck in `processing` forever
+/// (the error was real, just silently dropped - see `ingest_source`'s
+/// `catch_unwind`-wrapped caller). Routing every query through one
+/// connection serialises access at the pool level instead, which avoids
+/// the conflict entirely; WAL still lets any readers outside this pool
+/// (there are none today) proceed without blocking on it.
 pub async fn init_pool(config: &Config) -> anyhow::Result<SqlitePool> {
     std::fs::create_dir_all(config.db_dir())?;
     std::fs::create_dir_all(config.files_dir())?;
@@ -36,7 +50,10 @@ pub async fn init_pool(config: &Config) -> anyhow::Result<SqlitePool> {
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(5));
 
-    let pool = SqlitePoolOptions::new().connect_with(options).await?;
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
 }
