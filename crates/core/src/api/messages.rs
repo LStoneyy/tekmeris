@@ -13,7 +13,9 @@ use sqlx::SqlitePool;
 use crate::db::messages::{self, MessageRecord};
 use crate::db::{chats, models, new_id, projects, providers, tool_runs as tool_runs_db, DbResult};
 use crate::error::{ApiError, ApiResult};
-use crate::harness::agent::{self, AgentEvent, ToolRunRecord, TurnDeps, TurnOutcome, TurnStatus};
+use crate::harness::agent::{
+    self, AgentEvent, FastModel, ToolRunRecord, TurnDeps, TurnOutcome, TurnStatus,
+};
 use crate::harness::citations::CitationEntry;
 use crate::harness::modes::Mode;
 use crate::llm::probe::ModelCapabilities;
@@ -224,11 +226,14 @@ async fn persist_assistant_message(
     outcome: &TurnOutcome,
 ) -> DbResult<MessageRecord> {
     let tool_calls_value = tool_calls_json(&outcome.tool_runs);
-    let citations_value = json!({
+    let mut citations_value = json!({
         "entries": outcome.citations,
         "used": outcome.used_labels,
         "unknown": outcome.unknown_labels,
     });
+    if let Some(report) = &outcome.verification {
+        citations_value["verification"] = serde_json::to_value(report).unwrap_or(Value::Null);
+    }
     messages::create(
         pool,
         chat_id,
@@ -340,6 +345,29 @@ pub async fn create(
         .as_ref()
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 
+    let fast = match &project.fast_model_id {
+        Some(fast_model_id) => {
+            let fast_model = models::get(&state.pool, fast_model_id).await.ok();
+            match fast_model {
+                Some(fast_model) => {
+                    let fast_provider_record = providers::get(&state.pool, &fast_model.provider_id)
+                        .await
+                        .ok();
+                    fast_provider_record.map(|record| FastModel {
+                        provider: (state.provider_factory)(&record),
+                        model_name: fast_model.name.clone(),
+                        capabilities: fast_model
+                            .capabilities
+                            .as_ref()
+                            .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                    })
+                }
+                None => None,
+            }
+        }
+        None => None,
+    };
+
     let cancel_token = tokio_util::sync::CancellationToken::new();
     {
         let mut guard = state.running_turns.lock().unwrap();
@@ -360,6 +388,7 @@ pub async fn create(
         history: history_for_agent,
         user_content: body.content.clone(),
         seeded_citations,
+        fast,
     };
 
     // The turn runs to completion in a detached task, not in the SSE

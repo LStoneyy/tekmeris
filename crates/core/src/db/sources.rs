@@ -281,6 +281,30 @@ pub async fn list_chunks(
         .collect()
 }
 
+/// Loads the text of every chunk in `ids`, keyed by chunk id. Ids that
+/// don't exist (anymore) are silently left out of the map.
+pub async fn chunk_texts_by_ids(
+    pool: &SqlitePool,
+    ids: &[String],
+) -> DbResult<std::collections::HashMap<String, String>> {
+    let mut out = std::collections::HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+    let query = format!("SELECT id, text FROM chunks WHERE id IN ({placeholders})");
+    // Only the number of placeholders varies; the ids themselves are bound.
+    let mut q = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(query));
+    for id in ids {
+        q = q.bind(id);
+    }
+    let rows = q.fetch_all(pool).await?;
+    for (id, text) in rows {
+        out.insert(id, text);
+    }
+    Ok(out)
+}
+
 pub async fn get_chunk(pool: &SqlitePool, id: &str) -> DbResult<ChunkRecord> {
     let row = sqlx::query("SELECT * FROM chunks WHERE id = ?1")
         .bind(id)

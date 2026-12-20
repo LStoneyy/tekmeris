@@ -11,10 +11,13 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio_util::sync::CancellationToken;
 
-use crate::db::{new_id, sources};
-use crate::harness::citations::{normalize_citations, CitationEntry, CitationRegistry};
+use crate::db::{new_id, settings, sources};
+use crate::harness::citations::{
+    extract_labels, normalize_citations, CitationEntry, CitationRegistry,
+};
 use crate::harness::fallback::{fallback_instructions, parse_fallback_call};
 use crate::harness::modes::{self, required_footer, Mode};
+use crate::harness::verify::{self, ModelChecker, VerificationReport, VerifyInput};
 use crate::llm::probe::ModelCapabilities;
 use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role, StreamEvent};
 use crate::state::AppState;
@@ -39,6 +42,16 @@ pub struct TurnDeps {
     pub history: Vec<ChatMessage>,
     pub user_content: String,
     pub seeded_citations: Vec<CitationEntry>,
+    /// The quicker model used to check the answer's citations once it's
+    /// done, if the project has one configured. Falls back to `provider`
+    /// / `model_name` when absent.
+    pub fast: Option<FastModel>,
+}
+
+pub struct FastModel {
+    pub provider: Arc<dyn LlmProvider>,
+    pub model_name: String,
+    pub capabilities: Option<ModelCapabilities>,
 }
 
 /// One event out of the loop. Serialises to exactly the payload the SSE
@@ -72,6 +85,10 @@ pub enum AgentEvent {
         used: Vec<String>,
         unknown: Vec<String>,
     },
+    Verifying {},
+    Verification {
+        report: VerificationReport,
+    },
 }
 
 impl AgentEvent {
@@ -83,6 +100,8 @@ impl AgentEvent {
             AgentEvent::ToolResult { .. } => "tool_result",
             AgentEvent::AnswerReset {} => "answer_reset",
             AgentEvent::Citations { .. } => "citations",
+            AgentEvent::Verifying {} => "verifying",
+            AgentEvent::Verification { .. } => "verification",
         }
     }
 }
@@ -123,6 +142,7 @@ pub struct TurnOutcome {
     pub used_labels: Vec<String>,
     pub unknown_labels: Vec<String>,
     pub status: TurnStatus,
+    pub verification: Option<VerificationReport>,
 }
 
 /// Cuts `text` down to `max_chars`, preferring a paragraph break, and
@@ -248,6 +268,7 @@ pub async fn run_turn(
         history,
         user_content,
         seeded_citations,
+        fast,
     } = deps;
 
     let mode_spec = modes::spec(mode);
@@ -288,6 +309,7 @@ pub async fn run_turn(
                 used_labels: Vec::new(),
                 unknown_labels: Vec::new(),
                 status: TurnStatus::Cancelled,
+                verification: None,
             };
         }};
     }
@@ -541,6 +563,7 @@ pub async fn run_turn(
     }
 
     let registry = citations.into_inner();
+    let citation_entries = registry.entries();
 
     let (content, used_labels, unknown_labels) =
         if matches!(status, TurnStatus::Completed | TurnStatus::StepLimit) {
@@ -555,7 +578,7 @@ pub async fn run_turn(
             }
             let _ = events
                 .send(AgentEvent::Citations {
-                    entries: registry.entries(),
+                    entries: citation_entries.clone(),
                     used: normalized.used.clone(),
                     unknown: normalized.unknown.clone(),
                 })
@@ -565,13 +588,94 @@ pub async fn run_turn(
             (final_text, Vec::new(), Vec::new())
         };
 
+    let mut verification: Option<VerificationReport> = None;
+    if matches!(status, TurnStatus::Completed | TurnStatus::StepLimit)
+        && verification_enabled(&state).await
+        && verify::has_checkable_claims(&content, mode, citation_entries.is_empty())
+    {
+        let _ = events.send(AgentEvent::Verifying {}).await;
+        let chunk_ids: Vec<String> = extract_labels(&content)
+            .into_iter()
+            .filter_map(|label| {
+                citation_entries
+                    .iter()
+                    .find(|e| e.label == label)
+                    .map(|e| e.chunk_id.clone())
+            })
+            .collect();
+        let chunk_texts = match sources::chunk_texts_by_ids(&state.pool, &chunk_ids).await {
+            Ok(map) => map,
+            Err(err) => {
+                tracing::warn!("verification: could not load chunk texts: {err}");
+                std::collections::HashMap::new()
+            }
+        };
+        let checker = build_checker(&provider, &model_name, capabilities.as_ref(), fast.as_ref());
+        let report = verify::verify_answer(VerifyInput {
+            answer: &content,
+            mode,
+            entries: &citation_entries,
+            chunk_texts: &chunk_texts,
+            checker: Some(checker),
+            reranker: state.reranker.clone(),
+        })
+        .await;
+        let _ = events
+            .send(AgentEvent::Verification {
+                report: report.clone(),
+            })
+            .await;
+        verification = Some(report);
+    }
+
     TurnOutcome {
         content,
         reasoning: reasoning_total,
         tool_runs,
-        citations: registry.entries(),
+        citations: citation_entries,
         used_labels,
         unknown_labels,
         status,
+        verification,
+    }
+}
+
+/// Reads the `verification.enabled` setting; defaults to on, including
+/// when the settings table can't be read.
+async fn verification_enabled(state: &AppState) -> bool {
+    match settings::get_all(&state.pool).await {
+        Ok(map) => map.get("verification.enabled") != Some(&Value::Bool(false)),
+        Err(err) => {
+            tracing::warn!("verification: could not load settings: {err}");
+            true
+        }
+    }
+}
+
+/// Picks the model that checks citations after the answer is done: the
+/// project's configured fast model if there is one, the main model
+/// otherwise.
+fn build_checker(
+    provider: &Arc<dyn LlmProvider>,
+    model_name: &str,
+    capabilities: Option<&ModelCapabilities>,
+    fast: Option<&FastModel>,
+) -> ModelChecker {
+    match fast {
+        Some(fast) => ModelChecker {
+            provider: fast.provider.clone(),
+            model: fast.model_name.clone(),
+            json_schema: fast
+                .capabilities
+                .as_ref()
+                .or(capabilities)
+                .map(|c| c.json_schema)
+                .unwrap_or(false),
+        },
+        None => ModelChecker {
+            provider: provider.clone(),
+            model: model_name.to_string(),
+            json_schema: capabilities.map(|c| c.json_schema).unwrap_or(false),
+        },
     }
 }

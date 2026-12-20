@@ -8,12 +8,14 @@ use axum::http::{header, Request, StatusCode};
 use serde_json::json;
 use tower::ServiceExt;
 
-use common::{body_json, build, TestApp};
+use common::{body_json, build, build_without_embedder, TestApp};
+use tekmeris_core::db::settings;
 use tekmeris_core::harness::agent::{self, AgentEvent, TurnDeps, TurnStatus};
 use tekmeris_core::harness::citations::CitationEntry;
 use tekmeris_core::harness::modes::Mode;
+use tekmeris_core::harness::verify::Verdict;
 use tekmeris_core::llm::probe::ModelCapabilities;
-use tekmeris_core::llm::{ChatMessage, LlmProvider, StreamEvent, Usage};
+use tekmeris_core::llm::{ChatMessage, ChatResponse, LlmError, LlmProvider, StreamEvent, Usage};
 
 fn get_request(uri: &str) -> Request<Body> {
     Request::builder()
@@ -124,6 +126,7 @@ fn base_deps(app: &TestApp, project_id: &str, mode: Mode, user_content: &str) ->
         history: Vec::new(),
         user_content: user_content.to_string(),
         seeded_citations: Vec::new(),
+        fast: None,
     }
 }
 
@@ -440,6 +443,7 @@ async fn cancellation_mid_stream_returns_cancelled_with_partial_text() {
     let (outcome, _events) = run(deps, cancel).await;
     assert_eq!(outcome.status, TurnStatus::Cancelled);
     assert_eq!(outcome.content, "Teil ");
+    assert!(outcome.verification.is_none());
 }
 
 #[tokio::test]
@@ -475,4 +479,182 @@ async fn labels_stay_stable_across_two_turns_of_a_chat() {
 
     assert_eq!(outcome2.used_labels, vec!["S1"]);
     assert_eq!(outcome2.citations.len(), 1);
+}
+
+#[tokio::test]
+async fn cited_answer_runs_the_model_check_and_fills_the_report() {
+    let app = build(None).await;
+    let project_id = create_project(&app, "general").await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Kündigungsfristen sind gesetzlich geregelt [S1].".into(),
+        )),
+        done(10),
+    ]);
+    app.mock.push_response(ChatResponse {
+        content: r#"{"results":[{"n":1,"verdict":"supported","reason":"steht so im Ausschnitt"}]}"#
+            .into(),
+        ..Default::default()
+    });
+
+    let deps = base_deps(
+        &app,
+        &project_id,
+        Mode::General,
+        "Was gilt zur Kündigungsfrist?",
+    );
+    let (outcome, events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let report = outcome
+        .verification
+        .expect("expected a verification report");
+    assert_eq!(report.method, "model");
+    let cited = report
+        .sentences
+        .iter()
+        .find(|s| s.labels.contains(&"S1".to_string()))
+        .expect("expected the cited sentence to be checked");
+    assert_eq!(cited.verdict, Verdict::Supported);
+    assert_eq!(cited.note.as_deref(), Some("steht so im Ausschnitt"));
+
+    let verifying_pos = events
+        .iter()
+        .position(|e| matches!(e, AgentEvent::Verifying {}))
+        .expect("expected a verifying event");
+    let verification_pos = events
+        .iter()
+        .position(|e| matches!(e, AgentEvent::Verification { .. }))
+        .expect("expected a verification event");
+    assert!(verifying_pos < verification_pos);
+}
+
+#[tokio::test]
+async fn uncited_factual_sentence_in_research_mode_is_flagged() {
+    let app = build(None).await;
+    let project_id = create_project(&app, "research").await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Die Kündigungsfrist im deutschen Mietrecht beträgt gesetzlich drei volle Monate."
+                .into(),
+        )),
+        done(10),
+    ]);
+
+    let deps = base_deps(
+        &app,
+        &project_id,
+        Mode::Research,
+        "Was gilt zur Kündigungsfrist?",
+    );
+    let (outcome, _events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let report = outcome
+        .verification
+        .expect("expected a verification report");
+    assert_eq!(report.counts.uncited, 1);
+    assert!(report
+        .sentences
+        .iter()
+        .any(|s| s.verdict == Verdict::Uncited));
+}
+
+#[tokio::test]
+async fn plain_chat_in_general_mode_without_sources_has_no_verification() {
+    let app = build(None).await;
+    let project_id = create_project(&app, "general").await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Hallo, wie kann ich dir heute mit deinem Projekt oder Vorhaben helfen?".into(),
+        )),
+        done(10),
+    ]);
+
+    let deps = base_deps(&app, &project_id, Mode::General, "Hallo");
+    let (outcome, events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert!(outcome.verification.is_none());
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        AgentEvent::Verifying {} | AgentEvent::Verification { .. }
+    )));
+}
+
+#[tokio::test]
+async fn provider_error_on_the_check_call_still_completes_the_turn() {
+    let app = build_without_embedder(None).await;
+    let project_id = create_project(&app, "general").await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Der Vermieter muss die Mietsache ordentlich uebergeben [S1].".into(),
+        )),
+        done(10),
+    ]);
+    app.mock
+        .push_response_error(LlmError::Other("connection dropped".into()));
+
+    let deps = base_deps(
+        &app,
+        &project_id,
+        Mode::General,
+        "Was muss der Vermieter beachten?",
+    );
+    let (outcome, _events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    let report = outcome
+        .verification
+        .expect("expected a verification report");
+    assert_eq!(report.method, "none");
+    let cited = report
+        .sentences
+        .iter()
+        .find(|s| s.labels.contains(&"S1".to_string()))
+        .expect("expected the cited sentence to be checked");
+    assert_eq!(cited.verdict, Verdict::Unchecked);
+}
+
+#[tokio::test]
+async fn verification_disabled_via_settings_is_skipped() {
+    let app = build(None).await;
+    let project_id = create_project(&app, "general").await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+    settings::set(
+        &app.state.pool,
+        "verification.enabled",
+        &serde_json::json!(false),
+    )
+    .await
+    .unwrap();
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Kündigungsfristen sind gesetzlich geregelt [S1].".into(),
+        )),
+        done(10),
+    ]);
+
+    let deps = base_deps(
+        &app,
+        &project_id,
+        Mode::General,
+        "Was gilt zur Kündigungsfrist?",
+    );
+    let (outcome, events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert!(outcome.verification.is_none());
+    assert!(!events.iter().any(|e| matches!(
+        e,
+        AgentEvent::Verifying {} | AgentEvent::Verification { .. }
+    )));
 }

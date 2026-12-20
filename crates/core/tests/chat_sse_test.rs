@@ -10,7 +10,7 @@ use tower::ServiceExt;
 
 use common::{body_json, body_text, build};
 use tekmeris_core::db::messages as message_db;
-use tekmeris_core::llm::{LlmError, StreamEvent, Usage};
+use tekmeris_core::llm::{ChatResponse, LlmError, StreamEvent, Usage};
 
 fn json_request(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
     Request::builder()
@@ -103,6 +103,58 @@ async fn setup_project_with_model(app: &common::TestApp) -> (String, String, Str
     let chat_id = body_json(resp).await["id"].as_str().unwrap().to_string();
 
     (project_id, model_id, chat_id)
+}
+
+fn multipart_request(uri: &str, filename: &str, bytes: &[u8]) -> Request<Body> {
+    let boundary = "tekmeris-sse-test-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap()
+}
+
+async fn upload_markdown(app: &common::TestApp, project_id: &str, markdown: &str) {
+    let resp = app
+        .router
+        .clone()
+        .oneshot(multipart_request(
+            &format!("/api/projects/{project_id}/sources"),
+            "mietrecht.md",
+            markdown.as_bytes(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let id = body_json(resp).await["id"].as_str().unwrap().to_string();
+    for _ in 0..200 {
+        let resp = app
+            .router
+            .clone()
+            .oneshot(get_request(&format!("/api/sources/{id}")))
+            .await
+            .unwrap();
+        let body = body_json(resp).await;
+        if body["status"] == "ready" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("source never reached ready");
 }
 
 #[tokio::test]
@@ -574,4 +626,76 @@ async fn cancel_on_a_chat_without_a_running_turn_returns_404() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+const MIETRECHT_MD: &str = "# Mietrecht\n\nDer Vermieter muss die Mietsache in einem vertragsgemaessen Zustand ueberlassen. Kuendigungsfristen im Mietrecht sind gesetzlich geregelt und schuetzen den Mieter vor kurzfristigem Verlust der Wohnung.\n";
+
+#[tokio::test]
+async fn cited_answer_emits_verifying_and_verification_before_done_and_persists_the_report() {
+    let app = build(None).await;
+    let (project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+    upload_markdown(&app, &project_id, MIETRECHT_MD).await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Der Vermieter muss die Mietsache ordentlich uebergeben [S1].".into(),
+        )),
+        Ok(StreamEvent::Done {
+            finish_reason: Some("stop".into()),
+            usage: None,
+        }),
+    ]);
+    app.mock.push_response(ChatResponse {
+        content: r#"{"results":[{"n":1,"verdict":"supported","reason":"steht so im Ausschnitt"}]}"#
+            .into(),
+        ..Default::default()
+    });
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/messages"),
+            json!({ "content": "Was muss der Vermieter beachten?" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = body_text(resp).await;
+    let events = parse_sse(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+
+    let citations_pos = names.iter().position(|n| *n == "citations").unwrap();
+    let verifying_pos = names
+        .iter()
+        .position(|n| *n == "verifying")
+        .expect("expected a verifying event");
+    let verification_pos = names
+        .iter()
+        .position(|n| *n == "verification")
+        .expect("expected a verification event");
+    let done_pos = names.iter().position(|n| *n == "done").unwrap();
+    assert!(citations_pos < verifying_pos);
+    assert!(verifying_pos < verification_pos);
+    assert!(verification_pos < done_pos);
+
+    let (_, verification_payload) = &events[verification_pos];
+    assert!(verification_payload["report"]["sentences"].is_array());
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/chats/{chat_id}/messages")))
+        .await
+        .unwrap();
+    let messages = body_json(resp).await;
+    let messages = messages.as_array().unwrap();
+    let assistant = messages.iter().find(|m| m["role"] == "assistant").unwrap();
+    let sentences = assistant["citations"]["verification"]["sentences"]
+        .as_array()
+        .expect("expected a stored verification report");
+    assert!(sentences.iter().any(|s| {
+        s["verdict"] == "supported" && s["labels"].as_array().unwrap().contains(&json!("S1"))
+    }));
 }
