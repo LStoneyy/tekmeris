@@ -1,0 +1,6 @@
+node_modules
+/build
+/.svelte-kit
+/.playwright-browsers
+/test-results
+/playwright-report
