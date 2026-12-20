@@ -24,14 +24,19 @@
 	<div class="flex justify-end">
 		<div
 			class="max-w-[80%] rounded-md bg-accent px-4 py-2 text-sm whitespace-pre-wrap text-accent-foreground"
+			data-testid="message-user"
 		>
 			{content}
 		</div>
 	</div>
 {:else}
-	<div class="w-full">
+	<div class="w-full" data-testid="message-assistant">
 		{#if showReasoning}
-			<details open={stillThinking} class="mb-2 rounded-md border border-border px-3 py-2 text-sm">
+			<details
+				open={stillThinking}
+				class="mb-2 rounded-md border border-border px-3 py-2 text-sm"
+				data-testid="message-reasoning"
+			>
 				<summary class="cursor-pointer text-muted-foreground select-none">Gedankengang</summary>
 				{#if reasoning}
 					<div class="mt-2 whitespace-pre-wrap text-muted-foreground">{reasoning}</div>
@@ -41,7 +46,7 @@
 			</details>
 		{/if}
 		{#if content.length > 0}
-			<div class="prose-tekmeris text-sm">
+			<div class="prose-tekmeris text-sm" data-testid="message-content">
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitised in markdown.ts -->
 				{@html renderedHtml}
 			</div>

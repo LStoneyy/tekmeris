@@ -94,9 +94,8 @@
 		<aside
 			class={cn(
 				'flex w-[280px] shrink-0 flex-col border-r border-border bg-background',
-				isNarrow ? 'fixed inset-y-0 left-0 z-40 transition-transform duration-150' : '',
-				isNarrow && !leftOpen ? '-translate-x-full' : '',
-				!isNarrow && !leftOpen ? 'hidden' : ''
+				isNarrow ? 'fixed inset-y-0 left-0 z-40' : '',
+				!leftOpen ? 'hidden' : ''
 			)}
 		>
 			<div class="flex h-12 items-center border-b border-border px-4">
@@ -129,9 +128,8 @@
 		<aside
 			class={cn(
 				'flex w-[360px] shrink-0 flex-col border-l border-border bg-background',
-				isNarrow ? 'fixed inset-y-0 right-0 z-40 transition-transform duration-150' : '',
-				isNarrow && !rightOpen ? 'translate-x-full' : '',
-				!isNarrow && !rightOpen ? 'hidden' : ''
+				isNarrow ? 'fixed inset-y-0 right-0 z-40' : '',
+				!rightOpen ? 'hidden' : ''
 			)}
 		>
 			<Tabs tabs={rightTabs} bind:value={activeRightTab} class="px-2 pt-2" />

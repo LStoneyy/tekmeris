@@ -29,12 +29,15 @@
 				type="password"
 				autocomplete="current-password"
 				required
+				data-testid="login-token"
 				bind:value={token}
 			/>
 		</div>
 		{#if appStore.loginError}
 			<p class="text-sm text-warning" role="alert">{appStore.loginError}</p>
 		{/if}
-		<Button type="submit" disabled={submitting} class="w-full">Anmelden</Button>
+		<Button type="submit" disabled={submitting} class="w-full" data-testid="login-submit">
+			Anmelden
+		</Button>
 	</form>
 </div>

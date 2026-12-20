@@ -61,13 +61,16 @@
 		rows="1"
 		placeholder="Nachricht schreiben …"
 		disabled={sending}
+		data-testid="composer-input"
 		class="max-h-60 flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground disabled:opacity-50"
 		onkeydown={handleKeydown}
 		oncompositionstart={() => (composing = true)}
 		oncompositionend={() => (composing = false)}></textarea>
 	{#if sending}
-		<Button variant="secondary" onclick={onstop}>Stopp</Button>
+		<Button variant="secondary" onclick={onstop} data-testid="composer-stop">Stopp</Button>
 	{:else}
-		<Button onclick={submit} disabled={value.trim().length === 0}>Senden</Button>
+		<Button onclick={submit} disabled={value.trim().length === 0} data-testid="composer-send">
+			Senden
+		</Button>
 	{/if}
 </div>

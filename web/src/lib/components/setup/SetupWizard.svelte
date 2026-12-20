@@ -309,12 +309,20 @@
 					<p class="text-sm text-warning" role="alert">{probeError}</p>
 				{/if}
 				{#if probeResult}
-					<ul class="space-y-1 text-sm">
-						<li>{probeResult.streaming ? '✓' : '✗'} Streaming</li>
-						<li>{probeResult.tool_calling ? '✓' : '✗'} Tool-Calling</li>
-						<li>{probeResult.json_schema ? '✓' : '✗'} JSON-Schema</li>
+					<ul class="space-y-1 text-sm" data-testid="probe-result">
+						<li data-testid="probe-streaming" data-passed={probeResult.streaming}>
+							{probeResult.streaming ? '✓' : '✗'} Streaming
+						</li>
+						<li data-testid="probe-tool-calling" data-passed={probeResult.tool_calling}>
+							{probeResult.tool_calling ? '✓' : '✗'} Tool-Calling
+						</li>
+						<li data-testid="probe-json-schema" data-passed={probeResult.json_schema}>
+							{probeResult.json_schema ? '✓' : '✗'} JSON-Schema
+						</li>
 						<li>Kontextlänge: {probeResult.context_len ?? 'unbekannt'}</li>
-						<li>{probeResult.german_probe_ok ? '✓' : '✗'} Deutsch-Probe</li>
+						<li data-testid="probe-german" data-passed={probeResult.german_probe_ok}>
+							{probeResult.german_probe_ok ? '✓' : '✗'} Deutsch-Probe
+						</li>
 					</ul>
 				{/if}
 				{#if finishError}

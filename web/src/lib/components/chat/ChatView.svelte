@@ -68,11 +68,14 @@
 
 <div class="flex h-full flex-col">
 	<header class="flex items-center gap-3 border-b border-border px-4 py-3">
-		<h1 class="min-w-0 flex-1 truncate text-sm font-semibold">
+		<h1 class="min-w-0 flex-1 truncate text-sm font-semibold" data-testid="chat-title">
 			{currentChat ? chatTitle(currentChat) : 'Kein Chat ausgewählt'}
 		</h1>
 		{#if currentProject}
-			<span class="rounded-md bg-highlight px-2 py-1 text-xs text-highlight-foreground">
+			<span
+				class="rounded-md bg-highlight px-2 py-1 text-xs text-highlight-foreground"
+				data-testid="project-mode-badge"
+			>
 				{modeLabel(currentProject.mode)}
 			</span>
 		{/if}
@@ -130,7 +133,10 @@
 		</div>
 
 		{#if workspace.chat.error}
-			<div class="flex items-start gap-2 border-t border-border px-4 py-3 text-sm">
+			<div
+				class="flex items-start gap-2 border-t border-border px-4 py-3 text-sm"
+				data-testid="chat-error"
+			>
 				<span class="text-warning">⚠</span>
 				{#if workspace.chatErrorCode === 'model_missing'}
 					<p class="text-foreground">

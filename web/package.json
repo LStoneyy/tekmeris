@@ -17,10 +17,13 @@
 		"test:unit": "vitest",
 		"test": "pnpm run test:unit --run",
 		"lint": "prettier --check . && eslint .",
-		"format": "prettier --write ."
+		"format": "prettier --write .",
+		"e2e:install": "PLAYWRIGHT_BROWSERS_PATH=./.playwright-browsers playwright install chromium",
+		"e2e": "PLAYWRIGHT_BROWSERS_PATH=./.playwright-browsers playwright test"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
+		"@playwright/test": "^1.66.1",
 		"@sveltejs/adapter-auto": "^8.0.1",
 		"@sveltejs/adapter-static": "^4.0.1",
 		"@sveltejs/kit": "^3.2.0",

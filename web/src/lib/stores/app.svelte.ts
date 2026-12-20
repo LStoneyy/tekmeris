@@ -73,8 +73,8 @@ class AppStore {
 			return;
 		}
 
-		this.status = 'ready';
 		await Promise.all([this.refreshProviders(), this.refreshModels(), this.refreshProjects()]);
+		this.status = 'ready';
 	}
 
 	async login(token: string): Promise<void> {
@@ -154,8 +154,8 @@ class AppStore {
 			});
 		}
 
-		this.status = 'ready';
 		await Promise.all([this.refreshProviders(), this.refreshModels(), this.refreshProjects()]);
+		this.status = 'ready';
 	}
 
 	retry(): void {

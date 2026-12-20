@@ -204,6 +204,7 @@
 			variant="secondary"
 			disabled={!workspace.projectId}
 			onclick={() => void workspace.createChat()}
+			data-testid="new-chat-button"
 		>
 			Neuer Chat
 		</Button>
@@ -211,10 +212,11 @@
 
 	<ul class="-mx-1 flex-1 space-y-1 overflow-y-auto">
 		{#each workspace.chats as chat (chat.id)}
-			<li>
+			<li data-testid="chat-item" data-chat-id={chat.id}>
 				{#if editingChatId === chat.id}
 					<input
 						class="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+						data-testid="chat-rename-input"
 						bind:value={editingTitle}
 						onkeydown={handleRenameKeydown}
 						onblur={saveRename}

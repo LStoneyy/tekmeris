@@ -39,5 +39,11 @@ export default defineConfig(
 	{
 		files: ['**/*.test.ts'],
 		rules: { '@typescript-eslint/require-await': 'off' }
+	},
+	{
+		// Plain Node scripts for the e2e setup (mock server, binary launcher).
+		// No point type-checking them against the app's tsconfig.
+		files: ['**/*.mjs'],
+		extends: [ts.configs.disableTypeChecked]
 	}
 );
