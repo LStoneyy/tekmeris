@@ -176,6 +176,12 @@ describe('renderAnswerHtml', () => {
 		expect(html).toContain('&lt;img');
 	});
 
+	it('does not let model text fake a citation button of its own', () => {
+		const content = 'Vorsicht: <button class="cite" data-chunk-id="x">S1</button> ist erfunden.';
+		const html = renderAnswerHtml(content, { entries: [], verification: null });
+		expect(html).not.toContain('<button');
+	});
+
 	it('does not wrap a supported or unchecked sentence in a mark element', () => {
 		const content = 'Alles ist in Ordnung.';
 		const { start, end } = byteRange(content, content);

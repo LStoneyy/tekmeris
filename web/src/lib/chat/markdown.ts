@@ -27,6 +27,14 @@ const SANITIZE_CONFIG = {
 	ADD_ATTR: ['data-label', 'data-chunk-id', 'type']
 };
 
+// Model output must never be able to pass itself off as one of our own
+// citation markers or claim highlights - those are only ever introduced by
+// annotateClaims/annotateCitationMarkers below, operating on real DOM nodes.
+const STRICT_CONFIG = {
+	FORBID_TAGS: ['button', 'mark'],
+	ALLOW_DATA_ATTR: false
+};
+
 export function renderMarkdown(source: string): string {
 	const html = marked.parse(source, { async: false });
 	return DOMPurify.sanitize(html);
@@ -291,7 +299,11 @@ export function renderAnswerHtml(
 	options: { entries: CitationEntry[]; verification: VerificationReport | null }
 ): string {
 	const rawHtml = marked.parse(content, { async: false });
-	const sanitized = DOMPurify.sanitize(rawHtml, SANITIZE_CONFIG);
+	// First pass uses the strict config - model text must not be able to
+	// smuggle in a fake "<button class=cite data-chunk-id=...>" or "<mark>"
+	// of its own. Only our own annotation below, applied to real DOM nodes
+	// afterwards, is allowed to introduce those.
+	const sanitized = DOMPurify.sanitize(rawHtml, STRICT_CONFIG);
 
 	const container = document.createElement('div');
 	container.innerHTML = sanitized;

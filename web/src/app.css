@@ -73,6 +73,53 @@ body {
 	outline-offset: 2px;
 }
 
+/* Citation markers and verification highlights inside rendered answers. */
+.cite {
+	display: inline-flex;
+	align-items: center;
+	border: 1px solid var(--border);
+	border-radius: 0.25em;
+	padding: 0 0.3em;
+	margin: 0 0.1em;
+	font-size: 0.75em;
+	line-height: 1.4;
+	vertical-align: super;
+	color: var(--link);
+	background-color: transparent;
+	cursor: pointer;
+}
+
+.cite:hover {
+	background-color: color-mix(in srgb, var(--link) 12%, transparent);
+}
+
+.claim-weak {
+	text-decoration: underline;
+	text-decoration-color: var(--highlight);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 2px;
+}
+
+.claim-unsupported,
+.claim-uncited {
+	text-decoration: underline dashed;
+	text-decoration-color: var(--warning);
+	text-underline-offset: 2px;
+	color: var(--foreground);
+}
+
+.claim-supported {
+	/* No visible change by default - only present so a verdict is attached. */
+}
+
+/* The passage viewer is the one place the yellow fill is used, to mark the
+   quoted passage inside the full chunk text. */
+.passage-text mark {
+	background-color: var(--highlight);
+	color: var(--highlight-foreground);
+	border-radius: 0.2em;
+}
+
 /* Restrained typography for rendered assistant Markdown. */
 .prose-tekmeris {
 	line-height: 1.6;

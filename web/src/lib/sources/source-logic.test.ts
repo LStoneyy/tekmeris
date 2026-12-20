@@ -5,9 +5,11 @@ import {
 	sourceSubtitle,
 	acceptedUploadTypes,
 	validateUpload,
+	validateWebUrl,
 	needsPolling,
 	highlightChunkHtml,
-	pageLabel
+	pageLabel,
+	sourceOpenTarget
 } from './source-logic';
 import type { Source } from '../api/types';
 
@@ -150,5 +152,44 @@ describe('highlightChunkHtml', () => {
 	it('marks nothing when the quote cannot be found', () => {
 		const html = highlightChunkHtml('Ein kurzer Text.', 'nicht enthalten');
 		expect(html).toBe('Ein kurzer Text.');
+	});
+});
+
+describe('validateWebUrl', () => {
+	it('accepts an http and an https address', () => {
+		expect(validateWebUrl('https://example.com/seite')).toBeNull();
+		expect(validateWebUrl('http://example.com')).toBeNull();
+	});
+
+	it('rejects an empty address', () => {
+		expect(validateWebUrl('  ')).toBe('Adresse fehlt.');
+	});
+
+	it('rejects text that is not a URL', () => {
+		expect(validateWebUrl('keine-url')).toBe('Keine gültige Adresse.');
+	});
+
+	it('rejects a non-http scheme', () => {
+		expect(validateWebUrl('ftp://example.com')).toBe('Nur http und https werden unterstützt.');
+	});
+});
+
+describe('sourceOpenTarget', () => {
+	it('opens the url for a web source', () => {
+		expect(sourceOpenTarget(source({ kind: 'web', url: 'https://example.com' }))).toEqual({
+			kind: 'url',
+			url: 'https://example.com'
+		});
+	});
+
+	it('returns nothing for a web source without a url', () => {
+		expect(sourceOpenTarget(source({ kind: 'web', url: null }))).toBeNull();
+	});
+
+	it('opens the stored file for a pdf source', () => {
+		expect(sourceOpenTarget(source({ kind: 'pdf', id: 's9' }))).toEqual({
+			kind: 'file',
+			sourceId: 's9'
+		});
 	});
 });

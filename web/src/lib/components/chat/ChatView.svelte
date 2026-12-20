@@ -1,12 +1,26 @@
 <script lang="ts">
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import type { WorkspaceStore } from '#lib/stores/workspace.svelte.ts';
+	import { messageCitations, messageToolRuns, messageVerification } from '#lib/chat/chat-state.ts';
 	import { chatTitle, modeLabel } from '#lib/util/format.ts';
 	import { resolve } from '$app/paths';
 	import MessageBubble from './MessageBubble.svelte';
 	import Composer from './Composer.svelte';
 
-	let { workspace }: { workspace: WorkspaceStore } = $props();
+	type CitePayload = { chunkId: string; label: string; quote: string | null };
+
+	let {
+		workspace,
+		oncite = () => {}
+	}: { workspace: WorkspaceStore; oncite?: (payload: CitePayload) => void } = $props();
+
+	const PHASE_LABELS: Record<string, string> = {
+		thinking: 'denkt nach …',
+		searching: 'durchsucht Quellen …',
+		answering: 'schreibt …',
+		summarizing: 'fasst Verlauf zusammen …',
+		verifying: 'prüft Belege …'
+	};
 
 	let scrollEl: HTMLDivElement | undefined = $state();
 	let userScrolledUp = $state(false);
@@ -110,6 +124,11 @@
 						role={message.role}
 						content={message.content}
 						reasoning={message.reasoning}
+						toolRuns={messageToolRuns(message)}
+						citations={messageCitations(message)}
+						used={message.citations?.used ?? []}
+						verification={messageVerification(message)}
+						{oncite}
 					/>
 				{/each}
 				{#if workspace.chat.pending}
@@ -118,7 +137,15 @@
 						content={workspace.chat.pending.content}
 						reasoning={workspace.chat.pending.reasoning}
 						streaming={true}
+						toolRuns={workspace.chat.pending.toolRuns}
+						citations={workspace.chat.pending.citations}
+						used={workspace.chat.pending.used}
+						verification={workspace.chat.pending.verification}
+						{oncite}
 					/>
+					<p class="text-xs text-muted-foreground" data-testid="chat-phase">
+						{PHASE_LABELS[workspace.chat.pending.phase]}
+					</p>
 				{/if}
 			</div>
 			{#if userScrolledUp}

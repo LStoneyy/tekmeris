@@ -2,14 +2,21 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { onDestroy } from 'svelte';
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import { WorkspaceStore } from '#lib/stores/workspace.svelte.ts';
+	import { SourcesStore } from '#lib/stores/sources.svelte.ts';
 	import AppShell from '#lib/components/AppShell.svelte';
 	import ProjectSidebar from '#lib/components/sidebar/ProjectSidebar.svelte';
 	import ChatView from '#lib/components/chat/ChatView.svelte';
+	import SourcesPanel from '#lib/components/sources/SourcesPanel.svelte';
 
 	const workspace = new WorkspaceStore();
+	const sourcesStore = new SourcesStore();
 	let initialized = $state(false);
+	let loadedSourcesForProject: string | null = null;
+
+	onDestroy(() => sourcesStore.dispose());
 
 	// Query string this page last wrote itself. Lets the reader below tell a
 	// back/forward navigation apart from the echo of our own update.
@@ -57,6 +64,14 @@
 	});
 
 	$effect(() => {
+		if (!initialized || workspace.projectId === loadedSourcesForProject) {
+			return;
+		}
+		loadedSourcesForProject = workspace.projectId;
+		void sourcesStore.load(workspace.projectId);
+	});
+
+	$effect(() => {
 		const search = page.url.search;
 		if (!initialized) {
 			return;
@@ -77,9 +92,16 @@
 	});
 </script>
 
-<AppShell>
+<AppShell bind:rightOpen={sourcesStore.panelOpen} bind:activeTab={sourcesStore.activeTab}>
 	{#snippet sidebar()}
 		<ProjectSidebar {workspace} />
 	{/snippet}
-	<ChatView {workspace} />
+	<ChatView
+		{workspace}
+		oncite={(payload: { chunkId: string; label: string; quote: string | null }) =>
+			sourcesStore.openChunk(payload.chunkId, payload)}
+	/>
+	{#snippet sources()}
+		<SourcesPanel store={sourcesStore} />
+	{/snippet}
 </AppShell>

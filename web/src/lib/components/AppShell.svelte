@@ -10,13 +10,17 @@
 		children,
 		sources,
 		preview,
-		notes
+		notes,
+		rightOpen = $bindable(true),
+		activeTab = $bindable('sources')
 	}: {
 		sidebar?: Snippet;
 		children?: Snippet;
 		sources?: Snippet;
 		preview?: Snippet;
 		notes?: Snippet;
+		rightOpen?: boolean;
+		activeTab?: string;
 	} = $props();
 
 	const rightTabs = [
@@ -27,8 +31,6 @@
 
 	let isNarrow = $state(false);
 	let leftOpen = $state(true);
-	let rightOpen = $state(true);
-	let activeRightTab = $state('sources');
 
 	function updateNarrow(): void {
 		const narrow = window.innerWidth < 1024;
@@ -132,21 +134,21 @@
 				!rightOpen ? 'hidden' : ''
 			)}
 		>
-			<Tabs tabs={rightTabs} bind:value={activeRightTab} class="px-2 pt-2" />
+			<Tabs tabs={rightTabs} bind:value={activeTab} class="px-2 pt-2" />
 			<div class="flex-1 overflow-y-auto p-3">
-				{#if activeRightTab === 'sources'}
+				{#if activeTab === 'sources'}
 					{#if sources}
 						{@render sources()}
 					{:else}
 						<p class="text-sm text-muted-foreground">Keine Quellen vorhanden.</p>
 					{/if}
-				{:else if activeRightTab === 'preview'}
+				{:else if activeTab === 'preview'}
 					{#if preview}
 						{@render preview()}
 					{:else}
 						<p class="text-sm text-muted-foreground">Keine Vorschau verfügbar.</p>
 					{/if}
-				{:else if activeRightTab === 'notes'}
+				{:else if activeTab === 'notes'}
 					{#if notes}
 						{@render notes()}
 					{:else}

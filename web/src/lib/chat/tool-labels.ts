@@ -1,0 +1,32 @@
+const TOOL_LABELS: Record<string, string> = {
+	search_sources: 'Projektquellen durchsucht',
+	web_search: 'Websuche',
+	web_fetch: 'Webseite gelesen'
+};
+
+export function toolRunLabel(tool: string): string {
+	return TOOL_LABELS[tool] ?? tool;
+}
+
+export function formatToolDuration(durationMs: number | null): string | null {
+	if (durationMs == null) {
+		return null;
+	}
+	return `${(durationMs / 1000).toFixed(1)} s`;
+}
+
+// Pulls the one argument worth showing a user out of a tool call's input -
+// the search query or the URL that was fetched.
+export function toolRunHeadlineArgument(args: unknown): string | null {
+	if (!args || typeof args !== 'object') {
+		return null;
+	}
+	const record = args as Record<string, unknown>;
+	if (typeof record.query === 'string' && record.query.length > 0) {
+		return record.query;
+	}
+	if (typeof record.url === 'string' && record.url.length > 0) {
+		return record.url;
+	}
+	return null;
+}

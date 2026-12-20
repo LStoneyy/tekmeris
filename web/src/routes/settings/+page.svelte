@@ -13,13 +13,124 @@
 		updateProvider
 	} from '#lib/api/client.ts';
 	import { defaultBaseUrl } from '#lib/setup/setup-state.ts';
-	import type { Model, Provider, ProviderKind, RemoteModel } from '#lib/api/types.ts';
+	import {
+		getSettings,
+		putSetting,
+		testSearchSettings,
+		getRetrievalStatus,
+		reindexRetrieval
+	} from '#lib/api/client.ts';
+	import type {
+		Model,
+		Provider,
+		ProviderKind,
+		RemoteModel,
+		RetrievalStatus
+	} from '#lib/api/types.ts';
 	import type { ThemePref } from '#lib/theme/theme.ts';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Label from '#lib/components/ui/Label.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Dialog from '#lib/components/ui/Dialog.svelte';
+
+	const SECRET_PLACEHOLDER = '***';
+	type SearchBackend = 'none' | 'searxng' | 'brave';
+
+	let searchBackend: SearchBackend = $state('none');
+	let searxngUrl = $state('');
+	let braveApiKey = $state('');
+	let braveKeyStored = $state(false);
+	let searchTestResult: {
+		ok: boolean;
+		provider: string;
+		resultCount: number;
+		error: string | null;
+	} | null = $state(null);
+	let testingSearch = $state(false);
+	let doclingUrl = $state('');
+	let verificationEnabled = $state(true);
+	let retrievalStatus: RetrievalStatus | null = $state(null);
+	let reindexing = $state(false);
+	let settingsError: string | null = $state(null);
+
+	async function loadSettings(): Promise<void> {
+		try {
+			const settings = await getSettings();
+			const backend = settings['search.backend'];
+			searchBackend = backend === 'searxng' || backend === 'brave' ? backend : 'none';
+			searxngUrl =
+				typeof settings['search.searxng_url'] === 'string' ? settings['search.searxng_url'] : '';
+			const braveKey = settings['search.brave_api_key'];
+			braveKeyStored = braveKey === SECRET_PLACEHOLDER;
+			braveApiKey = '';
+			doclingUrl = typeof settings['docling.url'] === 'string' ? settings['docling.url'] : '';
+			verificationEnabled = settings['verification.enabled'] !== false;
+		} catch (error) {
+			settingsError =
+				error instanceof ApiError ? error.message : 'Einstellungen konnten nicht geladen werden.';
+		}
+		try {
+			retrievalStatus = await getRetrievalStatus();
+		} catch {
+			retrievalStatus = null;
+		}
+	}
+
+	void loadSettings();
+
+	async function handleSearchBackendChange(value: string): Promise<void> {
+		searchBackend = value as SearchBackend;
+		await putSetting('search.backend', searchBackend);
+	}
+
+	async function handleSearxngUrlChange(): Promise<void> {
+		await putSetting('search.searxng_url', searxngUrl);
+	}
+
+	async function handleBraveKeyChange(): Promise<void> {
+		if (braveApiKey.trim().length === 0 || braveApiKey === SECRET_PLACEHOLDER) {
+			return;
+		}
+		await putSetting('search.brave_api_key', braveApiKey);
+		braveKeyStored = true;
+		braveApiKey = '';
+	}
+
+	async function handleTestSearch(): Promise<void> {
+		testingSearch = true;
+		searchTestResult = null;
+		try {
+			const result = await testSearchSettings();
+			searchTestResult = {
+				ok: result.ok,
+				provider: result.provider,
+				resultCount: result.result_count,
+				error: result.error
+			};
+		} finally {
+			testingSearch = false;
+		}
+	}
+
+	async function handleDoclingUrlChange(): Promise<void> {
+		await putSetting('docling.url', doclingUrl);
+	}
+
+	async function handleVerificationToggle(): Promise<void> {
+		verificationEnabled = !verificationEnabled;
+		await putSetting('verification.enabled', verificationEnabled);
+	}
+
+	async function handleReindex(): Promise<void> {
+		reindexing = true;
+		try {
+			await reindexRetrieval();
+			retrievalStatus = await getRetrievalStatus();
+		} finally {
+			reindexing = false;
+		}
+	}
 
 	// Anbieter: Formular für neuen Anbieter
 	let newProviderName = $state('');
@@ -309,6 +420,109 @@
 		{#if appStore.connection?.kind === 'same-origin'}
 			<Button variant="secondary" onclick={handleLogout}>Abmelden</Button>
 		{/if}
+	</section>
+
+	{#if settingsError}
+		<p class="text-sm text-warning" role="alert">{settingsError}</p>
+	{/if}
+
+	<section class="space-y-3">
+		<h2 class="text-base font-semibold">Websuche</h2>
+		<div>
+			<Label for="search-backend">Anbieter</Label>
+			<Select
+				id="search-backend"
+				value={searchBackend}
+				onchange={(e: Event) => handleSearchBackendChange((e.target as HTMLSelectElement).value)}
+			>
+				<option value="none">Keine</option>
+				<option value="searxng">SearXNG</option>
+				<option value="brave">Brave</option>
+			</Select>
+		</div>
+
+		{#if searchBackend === 'searxng'}
+			<div>
+				<Label for="searxng-url">SearXNG-Adresse</Label>
+				<Input
+					id="searxng-url"
+					bind:value={searxngUrl}
+					onchange={handleSearxngUrlChange}
+					placeholder="https://searxng.example.org"
+				/>
+			</div>
+		{/if}
+
+		{#if searchBackend === 'brave'}
+			<div>
+				<Label for="brave-api-key">Brave-API-Schlüssel</Label>
+				<Input
+					id="brave-api-key"
+					type="password"
+					bind:value={braveApiKey}
+					onchange={handleBraveKeyChange}
+					placeholder={braveKeyStored ? 'hinterlegt' : ''}
+				/>
+			</div>
+		{/if}
+
+		{#if searchBackend !== 'none'}
+			<Button variant="secondary" onclick={handleTestSearch} disabled={testingSearch}>
+				Verbindung testen
+			</Button>
+			{#if searchTestResult}
+				<p
+					class={searchTestResult.ok ? 'text-sm text-foreground' : 'text-sm text-warning'}
+					role="status"
+				>
+					{#if searchTestResult.ok}
+						{searchTestResult.provider}: {searchTestResult.resultCount} Treffer.
+					{:else}
+						{searchTestResult.error ?? 'Test fehlgeschlagen.'}
+					{/if}
+				</p>
+			{/if}
+		{/if}
+	</section>
+
+	<section class="space-y-3">
+		<h2 class="text-base font-semibold">Dokumentenverarbeitung</h2>
+		<div>
+			<Label for="docling-url">Docling-Adresse</Label>
+			<Input
+				id="docling-url"
+				bind:value={doclingUrl}
+				onchange={handleDoclingUrlChange}
+				placeholder="https://docling.example.org"
+			/>
+			<p class="mt-1 text-sm text-muted-foreground">
+				Ohne Adresse wird eine einfache Textextraktion ohne Layout-Erkennung verwendet.
+			</p>
+		</div>
+	</section>
+
+	<section class="space-y-3">
+		<h2 class="text-base font-semibold">Suche in Quellen</h2>
+		{#if retrievalStatus}
+			<p class="text-sm text-muted-foreground">
+				Embedding-Modell: {retrievalStatus.embedder?.id ?? 'keines'} · Reranker: {retrievalStatus
+					.reranker?.id ?? 'keiner'} ·
+				{retrievalStatus.loading ? 'wird geladen …' : 'bereit'}
+			</p>
+			<p class="text-sm text-muted-foreground">
+				{retrievalStatus.indexed_chunks} von {retrievalStatus.total_chunks} Abschnitten indiziert
+			</p>
+			<Button variant="secondary" onclick={handleReindex} disabled={reindexing}>
+				Index neu aufbauen
+			</Button>
+		{:else}
+			<p class="text-sm text-muted-foreground">Status konnte nicht geladen werden.</p>
+		{/if}
+
+		<label class="flex items-center gap-2 text-sm">
+			<input type="checkbox" checked={verificationEnabled} onchange={handleVerificationToggle} />
+			Belege prüfen
+		</label>
 	</section>
 </div>
 

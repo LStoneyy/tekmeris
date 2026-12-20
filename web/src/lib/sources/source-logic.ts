@@ -73,6 +73,23 @@ export function validateUpload(file: File): string | null {
 	return null;
 }
 
+export function validateWebUrl(url: string): string | null {
+	const trimmed = url.trim();
+	if (trimmed.length === 0) {
+		return 'Adresse fehlt.';
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(trimmed);
+	} catch {
+		return 'Keine gültige Adresse.';
+	}
+	if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+		return 'Nur http und https werden unterstützt.';
+	}
+	return null;
+}
+
 export function needsPolling(sources: Source[]): boolean {
 	return sources.some((source) => source.status === 'pending' || source.status === 'processing');
 }
@@ -88,6 +105,16 @@ export function pageLabel(from: number | null, to: number | null): string {
 		return `S. ${from}`;
 	}
 	return `S. ${from}–${to}`;
+}
+
+export type SourceOpenTarget = { kind: 'url'; url: string } | { kind: 'file'; sourceId: string };
+
+// A web source only has a URL to open; everything else has a stored file.
+export function sourceOpenTarget(source: Source): SourceOpenTarget | null {
+	if (source.kind === 'web') {
+		return source.url ? { kind: 'url', url: source.url } : null;
+	}
+	return { kind: 'file', sourceId: source.id };
 }
 
 function escapeHtml(text: string): string {

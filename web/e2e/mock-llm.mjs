@@ -154,7 +154,11 @@ const server = http.createServer(async (req, res) => {
 			return;
 		}
 
-		if (Array.isArray(body.tools) && body.tools.length > 0) {
+		// Only the capability probe offers this tool; real chat turns also send
+		// tools but expect a normal answer from the mock.
+		const offersProbeTool =
+			Array.isArray(body.tools) && body.tools.some((t) => t?.function?.name === 'get_weather');
+		if (offersProbeTool) {
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify(toolCallResponse()));
 			return;
