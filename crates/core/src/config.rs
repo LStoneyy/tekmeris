@@ -1,0 +1,45 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+/// Runtime configuration for the core. The core never reads the environment
+/// or config files itself; the embedding binary (server, Tauri app, tests)
+/// builds this value and hands it over.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub data_dir: PathBuf,
+    pub bind: SocketAddr,
+    pub token: Option<String>,
+}
+
+impl Config {
+    pub fn db_dir(&self) -> PathBuf {
+        self.data_dir.join("db")
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.db_dir().join("tekmeris.sqlite")
+    }
+
+    pub fn files_dir(&self) -> PathBuf {
+        self.data_dir.join("files")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derives_db_and_files_paths_from_data_dir() {
+        let cfg = Config {
+            data_dir: PathBuf::from("/tmp/tekmeris-data"),
+            bind: "127.0.0.1:8080".parse().unwrap(),
+            token: None,
+        };
+        assert_eq!(
+            cfg.db_path(),
+            PathBuf::from("/tmp/tekmeris-data/db/tekmeris.sqlite")
+        );
+        assert_eq!(cfg.files_dir(), PathBuf::from("/tmp/tekmeris-data/files"));
+    }
+}

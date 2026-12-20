@@ -1,0 +1,34 @@
+use std::sync::Arc;
+
+use sqlx::SqlitePool;
+
+use crate::db::providers::ProviderRecord;
+use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
+
+/// Builds an `Arc<dyn LlmProvider>` for a stored provider row. Kept
+/// pluggable so API/integration tests can inject a `MockProvider`
+/// regardless of what `kind` a test fixture row declares.
+pub type ProviderFactory = Arc<dyn Fn(&ProviderRecord) -> Arc<dyn LlmProvider> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: SqlitePool,
+    pub token: Option<String>,
+    pub provider_factory: ProviderFactory,
+    pub http_client: reqwest::Client,
+}
+
+/// Default factory used outside tests: picks the provider implementation
+/// by `kind`.
+pub fn default_provider_factory(client: reqwest::Client) -> ProviderFactory {
+    Arc::new(move |record: &ProviderRecord| -> Arc<dyn LlmProvider> {
+        match record.kind.as_str() {
+            "ollama" => Arc::new(OllamaProvider::new(client.clone(), record.base_url.clone())),
+            _ => Arc::new(OpenAiCompatProvider::new(
+                client.clone(),
+                record.base_url.clone(),
+                record.api_key.clone(),
+            )),
+        }
+    })
+}

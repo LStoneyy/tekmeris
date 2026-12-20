@@ -1,0 +1,25 @@
+/target
+**/target
+
+# runtime data (SQLite db, uploaded files)
+/data
+**/data
+
+# frontend
+node_modules
+web/build
+web/.svelte-kit
+
+# tauri
+app/src-tauri/target
+
+# editors / OS
+.DS_Store
+*.swp
+.idea
+.vscode
+
+# local overrides
+.env
+.env.*
+*.local
