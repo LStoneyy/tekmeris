@@ -11,6 +11,11 @@ pub struct ChatRecord {
     pub title: Option<String>,
     pub source_filter: Option<Value>,
     pub created_at: String,
+    /// Running summary of messages that fell out of the verbatim history
+    /// window, if one has been made yet.
+    pub summary: Option<String>,
+    /// Id of the last message `summary` covers.
+    pub summary_until: Option<String>,
 }
 
 fn from_row(row: SqliteRow) -> Result<ChatRecord, sqlx::Error> {
@@ -21,6 +26,8 @@ fn from_row(row: SqliteRow) -> Result<ChatRecord, sqlx::Error> {
         title: row.try_get("title")?,
         source_filter: source_filter.and_then(|s| serde_json::from_str(&s).ok()),
         created_at: row.try_get("created_at")?,
+        summary: row.try_get("summary")?,
+        summary_until: row.try_get("summary_until")?,
     })
 }
 
@@ -65,6 +72,23 @@ pub async fn get(pool: &SqlitePool, id: &str) -> DbResult<ChatRecord> {
 pub async fn set_title(pool: &SqlitePool, id: &str, title: &str) -> DbResult<ChatRecord> {
     sqlx::query("UPDATE chats SET title = ?1 WHERE id = ?2")
         .bind(title)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    get(pool, id).await
+}
+
+/// Stores (or replaces) the running summary of everything up to and
+/// including `until_message_id`.
+pub async fn set_summary(
+    pool: &SqlitePool,
+    id: &str,
+    summary: &str,
+    until_message_id: &str,
+) -> DbResult<ChatRecord> {
+    sqlx::query("UPDATE chats SET summary = ?1, summary_until = ?2 WHERE id = ?3")
+        .bind(summary)
+        .bind(until_message_id)
         .bind(id)
         .execute(pool)
         .await?;

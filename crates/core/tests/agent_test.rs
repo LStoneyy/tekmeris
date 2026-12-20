@@ -127,6 +127,8 @@ fn base_deps(app: &TestApp, project_id: &str, mode: Mode, user_content: &str) ->
         user_content: user_content.to_string(),
         seeded_citations: Vec::new(),
         fast: None,
+        context_len: None,
+        history_summary: None,
     }
 }
 

@@ -15,6 +15,7 @@ pub struct ChatResponse {
     pub title: Option<String>,
     pub source_filter: Option<Value>,
     pub created_at: String,
+    pub summary: Option<String>,
 }
 
 impl From<ChatRecord> for ChatResponse {
@@ -25,6 +26,7 @@ impl From<ChatRecord> for ChatResponse {
             title: r.title,
             source_filter: r.source_filter,
             created_at: r.created_at,
+            summary: r.summary,
         }
     }
 }

@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::db::{new_id, settings, sources};
+use crate::harness::budget::{estimate_tokens, fit_evidence, Budget, EvidenceBlock};
 use crate::harness::citations::{
     extract_labels, normalize_citations, CitationEntry, CitationRegistry,
 };
@@ -38,7 +39,9 @@ pub struct TurnDeps {
     pub project_id: String,
     pub chat_id: String,
     pub mode: Mode,
-    /// Prior user/assistant turns of this chat, text only.
+    /// Prior user/assistant turns of this chat, text only. Already
+    /// windowed to roughly fit the model's context by the caller; may
+    /// still be shrunk further here if evidence leaves no room.
     pub history: Vec<ChatMessage>,
     pub user_content: String,
     pub seeded_citations: Vec<CitationEntry>,
@@ -46,6 +49,13 @@ pub struct TurnDeps {
     /// done, if the project has one configured. Falls back to `provider`
     /// / `model_name` when absent.
     pub fast: Option<FastModel>,
+    /// The main model's context window, used to budget history and
+    /// evidence. `None` (or implausibly small) falls back to a
+    /// conservative default, see [`crate::harness::budget::Budget`].
+    pub context_len: Option<i64>,
+    /// Running summary of everything older than `history`, if the chat
+    /// has one.
+    pub history_summary: Option<String>,
 }
 
 pub struct FastModel {
@@ -162,6 +172,80 @@ fn cap_for_model(text: &str, max_chars: usize) -> String {
     format!("{}\n\n… (gekürzt)", head.trim_end())
 }
 
+/// A message that carries retrieved evidence rather than conversation:
+/// the up-front `search_sources` result, or a tool result (native tool
+/// calling puts these on `Role::Tool`, the no-tool-calling fallback on a
+/// `Role::User` message prefixed the same way it always has been).
+fn is_evidence(msg: &ChatMessage) -> bool {
+    msg.role == Role::Tool
+        || (msg.role == Role::System
+            && msg
+                .content
+                .starts_with("Ausschnitte aus den Projektquellen:"))
+        || (msg.role == Role::User && msg.content.starts_with("Ergebnis von "))
+}
+
+fn total_estimated_tokens(messages: &[ChatMessage]) -> usize {
+    messages.iter().map(|m| estimate_tokens(&m.content)).sum()
+}
+
+/// Makes sure `messages` fits `budget.context_len - budget.reserve_output`:
+/// first by shrinking retrieved evidence (search results, tool results),
+/// then - if that alone isn't enough - by dropping the oldest still-kept
+/// history turns. Mutates in place; called again before every model call
+/// since new tool results keep growing the list.
+fn fit_request_to_budget(
+    messages: &mut [ChatMessage],
+    history_start: usize,
+    history_len: &mut usize,
+    budget: &Budget,
+) {
+    let target = budget.context_len.saturating_sub(budget.reserve_output);
+    if total_estimated_tokens(messages) <= target {
+        return;
+    }
+
+    let evidence_indices: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| is_evidence(m))
+        .map(|(i, _)| i)
+        .collect();
+
+    if !evidence_indices.is_empty() {
+        let non_evidence_tokens: usize = messages
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !evidence_indices.contains(i))
+            .map(|(_, m)| estimate_tokens(&m.content))
+            .sum();
+        let available = target.saturating_sub(non_evidence_tokens);
+        let blocks: Vec<EvidenceBlock> = evidence_indices
+            .iter()
+            .map(|&i| EvidenceBlock::from_text(&messages[i].content))
+            .collect();
+        let fitted = fit_evidence(blocks, available);
+        let removed = evidence_indices.len() - fitted.len();
+        for &i in &evidence_indices[..removed] {
+            messages[i].content.clear();
+        }
+        for (&i, block) in evidence_indices[removed..].iter().zip(fitted.iter()) {
+            messages[i].content = block.to_text();
+        }
+    }
+
+    // Still over budget (e.g. the kept history alone is too big): drop
+    // the oldest remaining history turns, two messages (one turn) at a
+    // time, until it fits or there's no more history left to drop.
+    while total_estimated_tokens(messages) > target && *history_len > 0 {
+        let drop = (*history_len).min(2);
+        for msg in &mut messages[history_start..history_start + drop] {
+            msg.content.clear();
+        }
+        *history_len -= drop;
+    }
+}
+
 async fn project_has_ready_source(pool: &sqlx::SqlitePool, project_id: &str) -> bool {
     sources::list_for_project(pool, project_id)
         .await
@@ -269,7 +353,11 @@ pub async fn run_turn(
         user_content,
         seeded_citations,
         fast,
+        context_len,
+        history_summary,
     } = deps;
+
+    let budget = Budget::for_context(context_len);
 
     let mode_spec = modes::spec(mode);
     let tools: Vec<Arc<dyn Tool>> = state.tools.for_mode(&mode_spec);
@@ -293,6 +381,14 @@ pub async fn run_turn(
     };
 
     let mut messages: Vec<ChatMessage> = vec![ChatMessage::new(Role::System, system_prompt)];
+    if let Some(summary) = &history_summary {
+        messages.push(ChatMessage::new(
+            Role::System,
+            format!("Bisheriger Gesprächsverlauf (Zusammenfassung):\n{summary}"),
+        ));
+    }
+    let history_start = messages.len();
+    let mut history_len = history.len();
     messages.extend(history);
 
     let mut tool_runs: Vec<ToolRunRecord> = Vec::new();
@@ -382,6 +478,8 @@ pub async fn run_turn(
         } else {
             None
         };
+
+        fit_request_to_budget(&mut messages, history_start, &mut history_len, &budget);
 
         let request = ChatRequest {
             model: model_name.clone(),

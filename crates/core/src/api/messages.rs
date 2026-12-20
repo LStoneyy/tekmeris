@@ -1,5 +1,6 @@
 use std::convert::Infallible;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -16,11 +17,20 @@ use crate::error::{ApiError, ApiResult};
 use crate::harness::agent::{
     self, AgentEvent, FastModel, ToolRunRecord, TurnDeps, TurnOutcome, TurnStatus,
 };
+use crate::harness::budget::{select_history_window, Budget};
 use crate::harness::citations::CitationEntry;
 use crate::harness::modes::Mode;
 use crate::llm::probe::ModelCapabilities;
-use crate::llm::{ChatMessage, Role};
+use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role};
 use crate::state::AppState;
+
+/// System prompt for the one-off call that condenses messages falling out
+/// of the verbatim history window into the chat's running summary.
+const SUMMARY_SYSTEM_PROMPT: &str = "Du fasst einen Gesprächsverlauf sachlich zusammen.";
+const SUMMARY_INSTRUCTION: &str = "Fasse in höchstens 200 Wörtern zusammen. Behalte Namen, Zahlen, Entscheidungen, offene Fragen und Belegmarken wie [S3] unverändert bei. Keine Einleitung.";
+/// How much of each folded-in message's text goes into the summary
+/// prompt; kept well under the fast model's own context.
+const SUMMARY_MESSAGE_CHARS: usize = 2000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MessageResponse {
@@ -289,6 +299,118 @@ impl Drop for RunningTurnGuard {
     }
 }
 
+/// What's left to hand the agent loop after folding whatever fell out of
+/// the verbatim window into the chat's running summary (or not, if none
+/// fell out, or the attempt failed).
+struct HistorySummary {
+    kept_history: Vec<ChatMessage>,
+    summary: Option<String>,
+}
+
+/// Figures out how much of `history` still fits verbatim under `budget`,
+/// and - for whatever doesn't - folds it into the chat's running summary
+/// with one non-streaming call to the fast model (falling back to the
+/// main one). Failures here are logged and otherwise swallowed: the turn
+/// just proceeds without the messages that fell out.
+#[allow(clippy::too_many_arguments)]
+async fn summarize_fallen_out_history(
+    pool: &SqlitePool,
+    chat_id: &str,
+    history: Vec<MessageRecord>,
+    existing_summary: Option<String>,
+    existing_summary_until: Option<String>,
+    budget: crate::harness::budget::Budget,
+    provider: &Arc<dyn LlmProvider>,
+    model_name: &str,
+    fast: &Option<FastModel>,
+    tx: &tokio::sync::mpsc::Sender<Event>,
+) -> HistorySummary {
+    let chat_history: Vec<MessageRecord> = history
+        .into_iter()
+        .filter(|r| r.role == "user" || r.role == "assistant")
+        .filter(|r| !r.content.trim().is_empty())
+        .collect();
+    let chat_messages: Vec<ChatMessage> = history_messages(&chat_history);
+
+    let split = select_history_window(&chat_messages, budget.history_tokens);
+    let mut summary = existing_summary.clone();
+
+    if split.kept_from > 0 {
+        let dropped = &chat_history[..split.kept_from];
+        let new_from = match &existing_summary_until {
+            Some(until_id) => dropped
+                .iter()
+                .position(|r| &r.id == until_id)
+                .map(|i| i + 1)
+                .unwrap_or(0),
+            None => 0,
+        };
+        let new_messages = &dropped[new_from..];
+
+        if !new_messages.is_empty() {
+            let _ = tx.send(sse_event("summarizing", json!({}))).await;
+
+            let mut prompt = String::new();
+            if let Some(prev) = &existing_summary {
+                prompt.push_str(prev);
+                prompt.push_str("\n\n");
+            }
+            for m in new_messages {
+                let label = if m.role == "user" {
+                    "Nutzer"
+                } else {
+                    "Assistent"
+                };
+                let capped: String = m.content.chars().take(SUMMARY_MESSAGE_CHARS).collect();
+                prompt.push_str(&format!("{label}: {capped}\n"));
+            }
+            prompt.push('\n');
+            prompt.push_str(SUMMARY_INSTRUCTION);
+
+            let (sum_provider, sum_model): (Arc<dyn LlmProvider>, String) = match fast {
+                Some(f) => (f.provider.clone(), f.model_name.clone()),
+                None => (provider.clone(), model_name.to_string()),
+            };
+
+            let request = ChatRequest {
+                model: sum_model,
+                messages: vec![
+                    ChatMessage::new(Role::System, SUMMARY_SYSTEM_PROMPT),
+                    ChatMessage::new(Role::User, prompt),
+                ],
+                tools: None,
+                response_format: None,
+                temperature: Some(0.2),
+                max_tokens: Some(500),
+            };
+
+            match sum_provider.chat(request).await {
+                Ok(resp) if !resp.content.trim().is_empty() => {
+                    let until_id = new_messages.last().unwrap().id.clone();
+                    let text = resp.content.trim().to_string();
+                    match chats::set_summary(pool, chat_id, &text, &until_id).await {
+                        Ok(_) => summary = Some(text),
+                        Err(err) => {
+                            tracing::warn!(
+                                "Zusammenfassung konnte nicht gespeichert werden: {err}"
+                            );
+                        }
+                    }
+                }
+                Ok(_) => tracing::warn!("Zusammenfassung des Modells kam leer zurück"),
+                Err(err) => {
+                    tracing::warn!("Zusammenfassung des Gesprächsverlaufs fehlgeschlagen: {err}")
+                }
+            }
+        }
+    }
+
+    HistorySummary {
+        kept_history: chat_messages[split.kept_from..].to_vec(),
+        summary,
+    }
+}
+
 pub async fn create(
     State(state): State<AppState>,
     Path(chat_id): Path<String>,
@@ -312,8 +434,9 @@ pub async fn create(
     let history = messages::list_for_chat(&state.pool, &chat_id).await?;
     let is_first_message = history.is_empty();
 
-    let history_for_agent = history_messages(&history);
     let seeded_citations = seeded_citations_from(&history);
+    let existing_summary = chat.summary.clone();
+    let existing_summary_until = chat.summary_until.clone();
 
     let user_message = messages::create(
         &state.pool,
@@ -344,6 +467,12 @@ pub async fn create(
         .capabilities
         .as_ref()
         .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let context_len: Option<i64> = model.context_len.or_else(|| {
+        capabilities
+            .as_ref()
+            .and_then(|c| c.context_len)
+            .map(i64::from)
+    });
 
     let fast = match &project.fast_model_id {
         Some(fast_model_id) => {
@@ -377,20 +506,6 @@ pub async fn create(
         guard.insert(chat_id.clone(), cancel_token.clone());
     }
 
-    let turn_deps = TurnDeps {
-        state: state.clone(),
-        provider,
-        model_name,
-        capabilities,
-        project_id: project.id.clone(),
-        chat_id: chat_id.clone(),
-        mode,
-        history: history_for_agent,
-        user_content: body.content.clone(),
-        seeded_citations,
-        fast,
-    };
-
     // The turn runs to completion in a detached task, not in the SSE
     // generator below: if the client drops the response (closes the tab,
     // navigates away, ...) the generator stops being polled, but this
@@ -401,6 +516,9 @@ pub async fn create(
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(64);
 
     let running_turns = state.running_turns.clone();
+    let state_for_turn = state.clone();
+    let user_content = body.content.clone();
+    let project_id = project.id.clone();
     tokio::spawn(async move {
         let _guard = RunningTurnGuard {
             chat_id: chat_id.clone(),
@@ -417,6 +535,21 @@ pub async fn create(
             ))
             .await;
 
+        let history_summary = summarize_fallen_out_history(
+            &pool,
+            &chat_id,
+            history,
+            existing_summary,
+            existing_summary_until,
+            Budget::for_context(context_len),
+            &provider,
+            &model_name,
+            &fast,
+            &tx,
+        )
+        .await;
+        let history_for_agent = history_summary.kept_history;
+
         let (agent_tx, mut agent_rx) = tokio::sync::mpsc::channel::<AgentEvent>(64);
         let forward_tx = tx.clone();
         let forward_task = tokio::spawn(async move {
@@ -426,6 +559,22 @@ pub async fn create(
                 let _ = forward_tx.send(sse_event(name, payload)).await;
             }
         });
+
+        let turn_deps = TurnDeps {
+            state: state_for_turn,
+            provider,
+            model_name,
+            capabilities,
+            project_id,
+            chat_id: chat_id.clone(),
+            mode,
+            history: history_for_agent,
+            user_content,
+            seeded_citations,
+            fast,
+            context_len,
+            history_summary: history_summary.summary,
+        };
 
         let outcome = agent::run_turn(turn_deps, agent_tx, cancel_token).await;
         let _ = forward_task.await;
