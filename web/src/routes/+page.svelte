@@ -1,12 +1,85 @@
 <script lang="ts">
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { appStore } from '#lib/stores/app.svelte.ts';
+	import { WorkspaceStore } from '#lib/stores/workspace.svelte.ts';
 	import AppShell from '#lib/components/AppShell.svelte';
+	import ProjectSidebar from '#lib/components/sidebar/ProjectSidebar.svelte';
+	import ChatView from '#lib/components/chat/ChatView.svelte';
+
+	const workspace = new WorkspaceStore();
+	let initialized = $state(false);
+
+	// Query string this page last wrote itself. Lets the reader below tell a
+	// back/forward navigation apart from the echo of our own update.
+	let writtenQuery: string | null = null;
+	let seenSearch: string | null = null;
+	let initStarted = false;
+
+	function buildQuery(projectId: string | null, chatId: string | null): string {
+		const parts: string[] = [];
+		if (projectId) {
+			parts.push(`project=${encodeURIComponent(projectId)}`);
+		}
+		if (chatId) {
+			parts.push(`chat=${encodeURIComponent(chatId)}`);
+		}
+		return parts.length > 0 ? `?${parts.join('&')}` : '';
+	}
+
+	$effect(() => {
+		if (appStore.status !== 'ready' || initStarted) {
+			return;
+		}
+		initStarted = true;
+		const urlProjectId = page.url.searchParams.get('project');
+		const urlChatId = page.url.searchParams.get('chat');
+		void workspace.init(urlProjectId, urlChatId).then(() => {
+			initialized = true;
+		});
+	});
+
+	$effect(() => {
+		if (!initialized) {
+			return;
+		}
+		const query = buildQuery(workspace.projectId, workspace.chatId);
+		if (query === writtenQuery) {
+			return;
+		}
+		const isFirstWrite = writtenQuery === null;
+		writtenQuery = query;
+		if (query !== page.url.search) {
+			// eslint-disable-next-line svelte/no-navigation-without-resolve -- base path is resolved, only the query is appended
+			void goto(resolve('/') + query, { replaceState: isFirstWrite });
+		}
+	});
+
+	$effect(() => {
+		const search = page.url.search;
+		if (!initialized) {
+			return;
+		}
+		const changed = search !== seenSearch;
+		seenSearch = search;
+		if (!changed || search === writtenQuery) {
+			return;
+		}
+		writtenQuery = search;
+		const urlProjectId = page.url.searchParams.get('project');
+		const urlChatId = page.url.searchParams.get('chat');
+		if (urlProjectId && urlProjectId !== workspace.projectId) {
+			void workspace.selectProject(urlProjectId, urlChatId);
+		} else if (urlChatId && urlChatId !== workspace.chatId) {
+			void workspace.selectChat(urlChatId);
+		}
+	});
 </script>
 
 <AppShell>
 	{#snippet sidebar()}
-		<p class="text-sm text-muted-foreground">Projekte folgen.</p>
+		<ProjectSidebar {workspace} />
 	{/snippet}
-	<div class="flex h-full items-center justify-center p-6">
-		<p class="text-sm text-muted-foreground">Chat folgt.</p>
-	</div>
+	<ChatView {workspace} />
 </AppShell>

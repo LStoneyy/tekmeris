@@ -72,3 +72,119 @@ body {
 	outline: 2px solid var(--ring);
 	outline-offset: 2px;
 }
+
+/* Restrained typography for rendered assistant Markdown. */
+.prose-tekmeris {
+	line-height: 1.6;
+}
+
+.prose-tekmeris > :first-child {
+	margin-top: 0;
+}
+
+.prose-tekmeris > :last-child {
+	margin-bottom: 0;
+}
+
+.prose-tekmeris h1,
+.prose-tekmeris h2,
+.prose-tekmeris h3,
+.prose-tekmeris h4 {
+	margin-top: 1.25em;
+	margin-bottom: 0.5em;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+.prose-tekmeris h1 {
+	font-size: 1.25em;
+}
+
+.prose-tekmeris h2 {
+	font-size: 1.15em;
+}
+
+.prose-tekmeris h3 {
+	font-size: 1.05em;
+}
+
+.prose-tekmeris p {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+}
+
+.prose-tekmeris ul,
+.prose-tekmeris ol {
+	margin-top: 0.5em;
+	margin-bottom: 0.5em;
+	padding-left: 1.5em;
+}
+
+.prose-tekmeris ul {
+	list-style-type: disc;
+}
+
+.prose-tekmeris ol {
+	list-style-type: decimal;
+}
+
+.prose-tekmeris li {
+	margin-top: 0.25em;
+}
+
+.prose-tekmeris a {
+	color: var(--link);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.prose-tekmeris code {
+	border-radius: 0.25em;
+	background-color: var(--border);
+	padding: 0.1em 0.35em;
+	font-size: 0.9em;
+}
+
+.prose-tekmeris pre {
+	margin-top: 0.75em;
+	margin-bottom: 0.75em;
+	overflow-x: auto;
+	border: 1px solid var(--border);
+	border-radius: 0.375em;
+	padding: 0.75em;
+}
+
+.prose-tekmeris pre code {
+	background-color: transparent;
+	padding: 0;
+}
+
+.prose-tekmeris blockquote {
+	margin-top: 0.75em;
+	margin-bottom: 0.75em;
+	border-left: 3px solid var(--border);
+	padding-left: 0.75em;
+	color: var(--muted-foreground);
+}
+
+.prose-tekmeris table {
+	margin-top: 0.75em;
+	margin-bottom: 0.75em;
+	border-collapse: collapse;
+	width: 100%;
+	font-size: 0.95em;
+}
+
+.prose-tekmeris th,
+.prose-tekmeris td {
+	border: 1px solid var(--border);
+	padding: 0.4em 0.6em;
+	text-align: left;
+}
+
+.prose-tekmeris hr {
+	margin-top: 1em;
+	margin-bottom: 1em;
+	border: none;
+	border-top: 1px solid var(--border);
+}

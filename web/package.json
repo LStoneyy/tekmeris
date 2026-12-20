@@ -32,6 +32,7 @@
 		"eslint-plugin-svelte": "^3.24.1",
 		"globals": "^17.14.0",
 		"happy-dom": "^21.0.4",
+		"jsdom": "^31.3.0",
 		"prettier": "^3.10.1",
 		"prettier-plugin-svelte": "^4.1.1",
 		"prettier-plugin-tailwindcss": "^0.8.1",
@@ -44,6 +45,8 @@
 		"vitest": "^5.1.0"
 	},
 	"dependencies": {
-		"@tauri-apps/api": "^2.13.0"
+		"@tauri-apps/api": "^2.13.0",
+		"dompurify": "^3.5.1",
+		"marked": "^18.4.2"
 	}
 }
