@@ -38,6 +38,9 @@ export class WorkspaceStore {
 	chatErrorCode: string | null = $state(null);
 
 	private activeSend: ActiveSend | null = null;
+	// A message typed right after „Neuer Chat“ must land in the new chat,
+	// not in the one that was still selected while the request was running.
+	private pendingCreate: Promise<Chat | null> | null = null;
 
 	async init(requestedProjectId: string | null, requestedChatId: string | null): Promise<void> {
 		const projectId = resolveSelectedId(appStore.projects, requestedProjectId);
@@ -128,7 +131,18 @@ export class WorkspaceStore {
 		}
 	}
 
-	async createChat(): Promise<Chat | null> {
+	createChat(): Promise<Chat | null> {
+		const creation = this.doCreateChat();
+		this.pendingCreate = creation;
+		void creation.finally(() => {
+			if (this.pendingCreate === creation) {
+				this.pendingCreate = null;
+			}
+		});
+		return creation;
+	}
+
+	private async doCreateChat(): Promise<Chat | null> {
 		if (!this.projectId) {
 			return null;
 		}
@@ -168,6 +182,9 @@ export class WorkspaceStore {
 	async send(content: string): Promise<void> {
 		if (!this.projectId) {
 			return;
+		}
+		if (this.pendingCreate) {
+			await this.pendingCreate.catch(() => null);
 		}
 		if (!this.chatId) {
 			await this.createChat();
