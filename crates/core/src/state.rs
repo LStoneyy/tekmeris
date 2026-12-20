@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 
 use crate::db::providers::ProviderRecord;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
+use crate::retrieval::{Embedder, Reranker};
 use crate::sources::{ChunkIndexer, DocumentIngestor};
 
 /// Builds an `Arc<dyn LlmProvider>` for a stored provider row. Kept
@@ -28,6 +29,13 @@ pub struct AppState {
     /// Directory uploaded source files are stored under, one
     /// `<project_id>/sources/<source_id>.<ext>` file per source.
     pub files_dir: PathBuf,
+    /// Turns text into vectors for the vector index. `None` means search
+    /// falls back to FTS only (no `local-embeddings` feature, or no
+    /// model configured).
+    pub embedder: Option<Arc<dyn Embedder>>,
+    /// Reorders hybrid search candidates by relevance. `None` means the
+    /// reciprocal-rank-fusion order is kept as is.
+    pub reranker: Option<Arc<dyn Reranker>>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

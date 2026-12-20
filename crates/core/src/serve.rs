@@ -4,18 +4,96 @@ use tokio::net::TcpListener;
 
 use crate::config::Config;
 use crate::llm::http_client;
-use crate::sources::{ChainIngestor, NoopIndexer};
+use crate::retrieval::{self, vector, Embedder, Reranker};
+use crate::sources::{ChainIngestor, ChunkIndexer, NoopIndexer};
 use crate::state::{self, AppState};
 use crate::{api, db};
+
+#[cfg(feature = "local-embeddings")]
+const DEFAULT_EMBEDDING_MODEL: &str = "multilingual-e5-small";
+#[cfg(feature = "local-embeddings")]
+const DEFAULT_RERANKER_MODEL: &str = "bge-reranker-v2-m3";
+
+/// Builds the embedder/reranker pair from settings. Outside the
+/// `local-embeddings` feature there is no real model to build, so this
+/// always returns `(None, None)` and search runs FTS-only.
+#[cfg(feature = "local-embeddings")]
+async fn build_embedder_and_reranker(
+    pool: &sqlx::SqlitePool,
+    config: &Config,
+) -> anyhow::Result<(Option<Arc<dyn Embedder>>, Option<Arc<dyn Reranker>>)> {
+    use crate::retrieval::fastembed::{FastEmbedder, FastReranker};
+
+    let settings = db::settings::get_all(pool).await?;
+    let models_dir = config.data_dir.join("models");
+
+    let embedding_model = settings
+        .get("embedding.model")
+        .and_then(|v| v.as_str())
+        .unwrap_or(DEFAULT_EMBEDDING_MODEL)
+        .to_string();
+    let embedder: Arc<dyn Embedder> =
+        Arc::new(FastEmbedder::new(&embedding_model, models_dir.clone())?);
+
+    let reranker_enabled = settings
+        .get("reranker.enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let reranker: Option<Arc<dyn Reranker>> = if reranker_enabled {
+        let reranker_model = settings
+            .get("reranker.model")
+            .and_then(|v| v.as_str())
+            .unwrap_or(DEFAULT_RERANKER_MODEL)
+            .to_string();
+        Some(Arc::new(FastReranker::new(&reranker_model, models_dir)?))
+    } else {
+        None
+    };
+
+    Ok((Some(embedder), reranker))
+}
+
+#[cfg(not(feature = "local-embeddings"))]
+async fn build_embedder_and_reranker(
+    _pool: &sqlx::SqlitePool,
+    _config: &Config,
+) -> anyhow::Result<(Option<Arc<dyn Embedder>>, Option<Arc<dyn Reranker>>)> {
+    Ok((None, None))
+}
 
 /// Builds application state for `config`: opens the SQLite pool (creating
 /// the data directories and running migrations as needed) and wires up the
 /// default provider factory.
 pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
+    vector::ensure_vec_extension_registered();
     let pool = db::init_pool(config).await?;
     let http_client = http_client::build_client(http_client::HttpTimeouts::default());
     let provider_factory = state::default_provider_factory(http_client.clone());
     let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
+
+    let (embedder, reranker) = build_embedder_and_reranker(&pool, config).await?;
+
+    let indexer: Arc<dyn ChunkIndexer> = match &embedder {
+        Some(embedder) => {
+            let rebuilt = vector::ensure_index_for_embedder(&pool, embedder.as_ref()).await?;
+            let indexer: Arc<dyn ChunkIndexer> =
+                Arc::new(retrieval::VectorIndexer::new(embedder.clone()));
+            if rebuilt {
+                let pool = pool.clone();
+                let indexer = indexer.clone();
+                tokio::spawn(async move {
+                    if let Err(err) =
+                        retrieval::reindex_all_ready_sources(&pool, indexer.as_ref()).await
+                    {
+                        tracing::error!(error = %err, "background reindex after model change failed");
+                    }
+                });
+            }
+            indexer
+        }
+        None => Arc::new(NoopIndexer),
+    };
+
     Ok(AppState {
         pool,
         token: config.token.clone(),
@@ -23,8 +101,10 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         http_client,
         cors_origins: config.cors_origins.clone(),
         ingestor,
-        indexer: Arc::new(NoopIndexer),
+        indexer,
         files_dir: config.files_dir(),
+        embedder,
+        reranker,
     })
 }
 

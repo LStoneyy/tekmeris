@@ -3,6 +3,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod llm;
+pub mod retrieval;
 mod serve;
 pub mod sources;
 pub mod state;

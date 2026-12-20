@@ -5,6 +5,7 @@ mod messages;
 mod models;
 mod projects;
 mod providers;
+mod retrieval;
 mod settings;
 mod sources;
 mod static_files;
@@ -109,6 +110,9 @@ pub fn router(state: AppState) -> Router {
         .route("/sources/{id}/chunks", get(sources::list_chunks))
         .route("/sources/{id}/file", get(sources::file))
         .route("/chunks/{id}", get(sources::get_chunk))
+        .route("/projects/{id}/search", post(retrieval::search))
+        .route("/retrieval/status", get(retrieval::status))
+        .route("/retrieval/reindex", post(retrieval::reindex))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

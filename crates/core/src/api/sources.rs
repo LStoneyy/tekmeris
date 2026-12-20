@@ -222,6 +222,11 @@ pub async fn delete(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
+    // Needs to run while the chunk rows backing this source still exist,
+    // since deleting the source row cascades and takes them with it.
+    if let Err(err) = state.indexer.remove_source(&state.pool, &id).await {
+        tracing::warn!(error = %err, source_id = %id, "chunk indexer failed to remove source");
+    }
     let record = sources::delete(&state.pool, &id).await?;
     if let Some(file_path) = &record.file_path {
         let abs = state.files_dir.join(file_path);
@@ -230,9 +235,6 @@ pub async fn delete(
                 tracing::warn!(error = %err, path = %abs.display(), "failed to remove source file");
             }
         }
-    }
-    if let Err(err) = state.indexer.remove_source(&state.pool, &id).await {
-        tracing::warn!(error = %err, source_id = %id, "chunk indexer failed to remove source");
     }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -1,0 +1,399 @@
+mod common;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use serde_json::json;
+use tower::ServiceExt;
+
+use common::{body_json, build, build_without_embedder, TestApp};
+
+fn get_request(uri: &str) -> Request<Body> {
+    Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn json_request(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn delete_request(uri: &str) -> Request<Body> {
+    Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn multipart_request(uri: &str, filename: &str, bytes: &[u8]) -> Request<Body> {
+    let boundary = "tekmeris-search-test-boundary";
+    let mut body = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        format!("Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n")
+            .as_bytes(),
+    );
+    body.extend_from_slice(b"Content-Type: application/octet-stream\r\n\r\n");
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap()
+}
+
+async fn create_project(app: &TestApp) -> String {
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            "/api/projects",
+            json!({ "name": "Test Project" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    body_json(resp).await["id"].as_str().unwrap().to_string()
+}
+
+async fn wait_for_ready(app: &TestApp, source_id: &str) -> serde_json::Value {
+    for _ in 0..200 {
+        let resp = app
+            .router
+            .clone()
+            .oneshot(get_request(&format!("/api/sources/{source_id}")))
+            .await
+            .unwrap();
+        let body = body_json(resp).await;
+        if body["status"] == "ready" || body["status"] == "failed" {
+            return body;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("source {source_id} never reached a terminal status");
+}
+
+async fn upload_markdown(
+    app: &TestApp,
+    project_id: &str,
+    filename: &str,
+    markdown: &str,
+) -> String {
+    let resp = app
+        .router
+        .clone()
+        .oneshot(multipart_request(
+            &format!("/api/projects/{project_id}/sources"),
+            filename,
+            markdown.as_bytes(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let id = body_json(resp).await["id"].as_str().unwrap().to_string();
+    let body = wait_for_ready(app, &id).await;
+    assert_eq!(
+        body["status"], "ready",
+        "source {filename} should ingest cleanly"
+    );
+    id
+}
+
+async fn search(app: &TestApp, project_id: &str, body: serde_json::Value) -> serde_json::Value {
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/search"),
+            body,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    body_json(resp).await
+}
+
+const MIETRECHT_MD: &str = "# Mietrecht\n\nDer Vermieter muss die Mietsache in einem vertragsgemaessen Zustand ueberlassen. Kuendigungsfristen im Mietrecht sind gesetzlich geregelt und schuetzen den Mieter vor kurzfristigem Verlust der Wohnung.\n";
+const STEUERRECHT_MD: &str = "# Steuerrecht\n\nDie Einkommensteuer wird auf das zu versteuernde Einkommen erhoben. Steuerpflichtige muessen ihre Steuererklaerung fristgerecht beim Finanzamt einreichen.\n";
+
+#[tokio::test]
+async fn returns_the_right_chunk_first_with_section_metadata() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+    upload_markdown(&app, &project_id, "steuerrecht.md", STEUERRECHT_MD).await;
+
+    let result = search(
+        &app,
+        &project_id,
+        json!({ "query": "Kuendigungsfrist Mietrecht" }),
+    )
+    .await;
+    let hits = result["hits"].as_array().unwrap();
+    assert!(!hits.is_empty());
+    assert_eq!(hits[0]["chunk"]["section"], "Mietrecht");
+    assert!(hits[0]["chunk"]["text"]
+        .as_str()
+        .unwrap()
+        .to_lowercase()
+        .contains("mietrecht"));
+}
+
+#[tokio::test]
+async fn hits_never_come_from_another_project() {
+    let app = build(None).await;
+    let project_a = create_project(&app).await;
+    let project_b = create_project(&app).await;
+    upload_markdown(&app, &project_a, "mietrecht.md", MIETRECHT_MD).await;
+    upload_markdown(&app, &project_b, "mietrecht-b.md", MIETRECHT_MD).await;
+
+    let result = search(&app, &project_a, json!({ "query": "Mietrecht" })).await;
+    let hits = result["hits"].as_array().unwrap();
+    assert!(!hits.is_empty());
+    for hit in hits {
+        assert_eq!(hit["source"]["id"], hits[0]["source"]["id"]);
+    }
+    // every hit's source must actually belong to project_a; fetch the
+    // source record to check, since the hit body itself doesn't carry
+    // project_id.
+    for hit in hits {
+        let source_id = hit["source"]["id"].as_str().unwrap();
+        let resp = app
+            .router
+            .clone()
+            .oneshot(get_request(&format!("/api/sources/{source_id}")))
+            .await
+            .unwrap();
+        let body = body_json(resp).await;
+        assert_eq!(body["project_id"], project_a);
+    }
+}
+
+#[tokio::test]
+async fn source_ids_filter_restricts_hits() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    let mietrecht_id = upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+    let steuerrecht_id = upload_markdown(&app, &project_id, "steuerrecht.md", STEUERRECHT_MD).await;
+
+    let result = search(
+        &app,
+        &project_id,
+        json!({ "query": "Mietrecht", "source_ids": [steuerrecht_id] }),
+    )
+    .await;
+    let hits = result["hits"].as_array().unwrap();
+    for hit in hits {
+        assert_ne!(hit["source"]["id"], mietrecht_id);
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_source_removes_its_vectors_and_fts_rows() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    let mietrecht_id = upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+    upload_markdown(&app, &project_id, "steuerrecht.md", STEUERRECHT_MD).await;
+
+    let status_before = app
+        .router
+        .clone()
+        .oneshot(get_request("/api/retrieval/status"))
+        .await
+        .unwrap();
+    let status_before = body_json(status_before).await;
+    let indexed_before = status_before["indexed_chunks"].as_i64().unwrap();
+    assert!(indexed_before > 0);
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(delete_request(&format!("/api/sources/{mietrecht_id}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+
+    let status_after = app
+        .router
+        .clone()
+        .oneshot(get_request("/api/retrieval/status"))
+        .await
+        .unwrap();
+    let status_after = body_json(status_after).await;
+    let indexed_after = status_after["indexed_chunks"].as_i64().unwrap();
+    assert!(indexed_after < indexed_before);
+
+    let result = search(&app, &project_id, json!({ "query": "Mietrecht" })).await;
+    for hit in result["hits"].as_array().unwrap() {
+        assert_ne!(hit["source"]["id"], mietrecht_id);
+    }
+}
+
+#[tokio::test]
+async fn reingest_replaces_vectors_without_duplicates() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    let source_id = upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    let status_before = body_json(
+        app.router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let indexed_before = status_before["indexed_chunks"].as_i64().unwrap();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/sources/{source_id}/reingest"),
+            json!({}),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    wait_for_ready(&app, &source_id).await;
+
+    let status_after = body_json(
+        app.router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let indexed_after = status_after["indexed_chunks"].as_i64().unwrap();
+    assert_eq!(indexed_before, indexed_after);
+
+    let result = search(&app, &project_id, json!({ "query": "Mietrecht" })).await;
+    let hits = result["hits"].as_array().unwrap();
+    let ids: std::collections::HashSet<&str> = hits
+        .iter()
+        .map(|h| h["chunk"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), hits.len(), "no duplicate chunk ids in results");
+}
+
+#[tokio::test]
+async fn changing_embedder_dimension_triggers_a_rebuild() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    let status_before = body_json(
+        app.router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(status_before["indexed_chunks"].as_i64().unwrap() > 0);
+
+    let bigger = tekmeris_core::retrieval::mock::HashEmbedder::new(64);
+    let rebuilt =
+        tekmeris_core::retrieval::vector::ensure_index_for_embedder(&app.state.pool, &bigger)
+            .await
+            .unwrap();
+    assert!(rebuilt);
+
+    let status_after = body_json(
+        app.router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status_after["indexed_chunks"].as_i64().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn search_is_fts_only_when_there_is_no_embedder() {
+    let app = build_without_embedder(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    let status = body_json(
+        app.router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(status["embedder"].is_null());
+
+    let result = search(&app, &project_id, json!({ "query": "Mietrecht" })).await;
+    let hits = result["hits"].as_array().unwrap();
+    assert!(!hits.is_empty());
+    assert!(hits[0]["vector_rank"].is_null());
+    assert!(!hits[0]["fts_rank"].is_null());
+}
+
+#[tokio::test]
+async fn malicious_fts_syntax_in_the_query_does_not_error() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    for query in [
+        "Mietrecht\" OR 1=1 --",
+        "foo* AND bar NEAR(baz)",
+        "\"\"\"\"",
+        "(((",
+    ] {
+        let resp = app
+            .router
+            .clone()
+            .oneshot(json_request(
+                "POST",
+                &format!("/api/projects/{project_id}/search"),
+                json!({ "query": query }),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "query {query:?} should not error"
+        );
+    }
+}
+
+#[tokio::test]
+async fn empty_query_is_rejected_with_422() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/search"),
+            json!({ "query": "   " }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

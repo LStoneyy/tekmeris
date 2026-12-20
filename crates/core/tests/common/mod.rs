@@ -3,9 +3,15 @@ use std::sync::Arc;
 use axum::Router;
 use tekmeris_core::db;
 use tekmeris_core::llm::{LlmProvider, MockProvider};
-use tekmeris_core::sources::{ChainIngestor, NoopIndexer};
+use tekmeris_core::retrieval::mock::{HashEmbedder, OverlapReranker};
+use tekmeris_core::retrieval::{vector, Embedder, Reranker, VectorIndexer};
+use tekmeris_core::sources::{ChainIngestor, ChunkIndexer};
 use tekmeris_core::state::ProviderFactory;
 use tekmeris_core::{api, AppState, Config};
+
+/// Dimension the test suite's `HashEmbedder` uses. Small on purpose, the
+/// hashing scheme doesn't need anywhere near real embedding sizes.
+const TEST_EMBEDDING_DIM: usize = 32;
 
 /// A router + state wired to a temp-directory SQLite db and a shared
 /// `MockProvider` the tests can script directly, regardless of what `kind`
@@ -25,6 +31,17 @@ pub async fn build(token: Option<&str>) -> TestApp {
 
 #[allow(dead_code)]
 pub async fn build_with_cors(token: Option<&str>, cors_origins: &[&str]) -> TestApp {
+    build_inner(token, cors_origins, true).await
+}
+
+/// Like `build`, but with no embedder/reranker at all, so search degrades
+/// to FTS-only exactly as it does outside the `local-embeddings` feature.
+#[allow(dead_code)]
+pub async fn build_without_embedder(token: Option<&str>) -> TestApp {
+    build_inner(token, &[], false).await
+}
+
+async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: bool) -> TestApp {
     let tmp = tempfile::tempdir().expect("create temp data dir");
     let config = Config {
         data_dir: tmp.path().to_path_buf(),
@@ -32,6 +49,7 @@ pub async fn build_with_cors(token: Option<&str>, cors_origins: &[&str]) -> Test
         token: token.map(|s| s.to_string()),
         cors_origins: cors_origins.iter().map(|s| s.to_string()).collect(),
     };
+    vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");
 
     let mock = Arc::new(MockProvider::new());
@@ -41,6 +59,20 @@ pub async fn build_with_cors(token: Option<&str>, cors_origins: &[&str]) -> Test
 
     let http_client = reqwest::Client::new();
     let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
+
+    let mut indexer: Arc<dyn ChunkIndexer> = Arc::new(tekmeris_core::sources::NoopIndexer);
+    let mut embedder: Option<Arc<dyn Embedder>> = None;
+    let mut reranker: Option<Arc<dyn Reranker>> = None;
+    if with_embedder {
+        let e: Arc<dyn Embedder> = Arc::new(HashEmbedder::new(TEST_EMBEDDING_DIM));
+        vector::ensure_index_for_embedder(&pool, e.as_ref())
+            .await
+            .expect("create vector index");
+        indexer = Arc::new(VectorIndexer::new(e.clone()));
+        embedder = Some(e);
+        reranker = Some(Arc::new(OverlapReranker));
+    }
+
     let state = AppState {
         pool,
         token: config.token.clone(),
@@ -48,8 +80,10 @@ pub async fn build_with_cors(token: Option<&str>, cors_origins: &[&str]) -> Test
         http_client,
         cors_origins: config.cors_origins.clone(),
         ingestor,
-        indexer: Arc::new(NoopIndexer),
+        indexer,
         files_dir: config.files_dir(),
+        embedder,
+        reranker,
     };
     let router = api::router(state.clone());
 
