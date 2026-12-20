@@ -1,9 +1,11 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
 
 use crate::db::providers::ProviderRecord;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
+use crate::sources::{ChunkIndexer, DocumentIngestor};
 
 /// Builds an `Arc<dyn LlmProvider>` for a stored provider row. Kept
 /// pluggable so API/integration tests can inject a `MockProvider`
@@ -19,6 +21,13 @@ pub struct AppState {
     /// Origins the router should answer CORS preflights for. Empty means
     /// no CORS layer is added at all.
     pub cors_origins: Vec<String>,
+    /// Extracts structured text from uploaded source files.
+    pub ingestor: Arc<dyn DocumentIngestor>,
+    /// Gets a source's chunks indexed for retrieval once they are stored.
+    pub indexer: Arc<dyn ChunkIndexer>,
+    /// Directory uploaded source files are stored under, one
+    /// `<project_id>/sources/<source_id>.<ext>` file per source.
+    pub files_dir: PathBuf,
 }
 
 /// Default factory used outside tests: picks the provider implementation

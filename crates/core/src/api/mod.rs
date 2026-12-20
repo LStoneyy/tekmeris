@@ -6,14 +6,20 @@ mod models;
 mod projects;
 mod providers;
 mod settings;
+mod sources;
 mod static_files;
 mod util;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::{header, Method};
 use axum::middleware;
 use axum::routing::{get, post, put};
 use axum::Router;
 use tower_http::cors::{AllowOrigin, CorsLayer};
+
+/// Body size limit for the source upload route; every other route keeps
+/// axum's default (2 MiB).
+const UPLOAD_BODY_LIMIT: usize = 100 * 1024 * 1024;
 
 use crate::state::AppState;
 
@@ -87,6 +93,22 @@ pub fn router(state: AppState) -> Router {
             "/chats/{id}/messages",
             get(messages::list).post(messages::create),
         )
+        .route(
+            "/projects/{id}/sources",
+            get(sources::list_for_project)
+                .post(sources::create)
+                .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
+        .route(
+            "/sources/{id}",
+            get(sources::get)
+                .patch(sources::patch)
+                .delete(sources::delete),
+        )
+        .route("/sources/{id}/reingest", post(sources::reingest))
+        .route("/sources/{id}/chunks", get(sources::list_chunks))
+        .route("/sources/{id}/file", get(sources::file))
+        .route("/chunks/{id}", get(sources::get_chunk))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

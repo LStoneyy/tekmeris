@@ -131,6 +131,12 @@ pub async fn delete(
     Path(id): Path<String>,
 ) -> ApiResult<axum::http::StatusCode> {
     projects::delete(&state.pool, &id).await?;
+    let project_files_dir = state.files_dir.join(&id);
+    if let Err(err) = tokio::fs::remove_dir_all(&project_files_dir).await {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(error = %err, path = %project_files_dir.display(), "failed to remove project files directory");
+        }
+    }
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 

@@ -4,8 +4,10 @@ pub mod models;
 pub mod projects;
 pub mod providers;
 pub mod settings;
+pub mod sources;
 
 use std::str::FromStr;
+use std::time::Duration;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -30,7 +32,8 @@ pub async fn init_pool(config: &Config) -> anyhow::Result<SqlitePool> {
         SqliteConnectOptions::from_str(&format!("sqlite://{}", config.db_path().display()))?
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
-            .foreign_keys(true);
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
 
     let pool = SqlitePoolOptions::new().connect_with(options).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;

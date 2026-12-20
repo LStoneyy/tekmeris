@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use tokio::net::TcpListener;
 
 use crate::config::Config;
 use crate::llm::http_client;
+use crate::sources::{ChainIngestor, NoopIndexer};
 use crate::state::{self, AppState};
 use crate::{api, db};
 
@@ -12,12 +15,16 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
     let pool = db::init_pool(config).await?;
     let http_client = http_client::build_client(http_client::HttpTimeouts::default());
     let provider_factory = state::default_provider_factory(http_client.clone());
+    let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
     Ok(AppState {
         pool,
         token: config.token.clone(),
         provider_factory,
         http_client,
         cors_origins: config.cors_origins.clone(),
+        ingestor,
+        indexer: Arc::new(NoopIndexer),
+        files_dir: config.files_dir(),
     })
 }
 

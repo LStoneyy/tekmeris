@@ -3,6 +3,7 @@ use std::sync::Arc;
 use axum::Router;
 use tekmeris_core::db;
 use tekmeris_core::llm::{LlmProvider, MockProvider};
+use tekmeris_core::sources::{ChainIngestor, NoopIndexer};
 use tekmeris_core::state::ProviderFactory;
 use tekmeris_core::{api, AppState, Config};
 
@@ -38,12 +39,17 @@ pub async fn build_with_cors(token: Option<&str>, cors_origins: &[&str]) -> Test
     let provider_factory: ProviderFactory =
         Arc::new(move |_record| mock_for_factory.clone() as Arc<dyn LlmProvider>);
 
+    let http_client = reqwest::Client::new();
+    let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
     let state = AppState {
         pool,
         token: config.token.clone(),
         provider_factory,
-        http_client: reqwest::Client::new(),
+        http_client,
         cors_origins: config.cors_origins.clone(),
+        ingestor,
+        indexer: Arc::new(NoopIndexer),
+        files_dir: config.files_dir(),
     };
     let router = api::router(state.clone());
 
