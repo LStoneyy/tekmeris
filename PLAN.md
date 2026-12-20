@@ -197,16 +197,16 @@ Jede Phase endet mit einem prüfbaren Ergebnis. Die Phasen in Reihenfolge abarbe
 
 ### Phase 1 – Fundament
 
-- [ ] Cargo-Workspace mit `crates/core` und `crates/server`, dazu `app/` (Tauri 2) und `web/` (SvelteKit, adapter-static)
-- [ ] Konfiguration über ENV und Datei: `TEKMERIS_DATA_DIR`, `TEKMERIS_BIND`, `TEKMERIS_TOKEN`
-- [ ] SQLite mit sqlx-Migrationen für settings, providers, models, projects, chats und messages
-- [ ] Provider-Verwaltung (Ollama, LM Studio, OpenAI-kompatibel), Modellliste abrufen, Fähigkeitstest
-- [ ] Chat mit Streaming per SSE, Projekte und Chats anlegen, umbenennen und löschen
-- [ ] Auth-Middleware: Bearer-Token bzw. Session-Cookie. In Tauri wird ein Zufallstoken pro Start erzeugt.
-- [ ] Frontend: Layout mit drei Spalten, Palette als Design-Tokens, Hell- und Dunkelmodus
-- [ ] Tauri: Kern auf 127.0.0.1 mit Zufallsport starten, Port und Token per Command ans Frontend geben, Ersteinrichtung mit Wahl der Betriebsart
-- [ ] Dockerfile (Multi-Stage) und `compose.yaml` mit Bind Mount `./data:/data`, Healthcheck
-- [ ] CI: `cargo fmt`, `clippy`, `cargo test`, Frontend-Build
+- [x] Cargo-Workspace mit `crates/core` und `crates/server`, dazu `app/` (Tauri 2) und `web/` (SvelteKit, adapter-static)
+- [x] Konfiguration über ENV und Datei: `TEKMERIS_DATA_DIR`, `TEKMERIS_BIND`, `TEKMERIS_TOKEN`
+- [x] SQLite mit sqlx-Migrationen für settings, providers, models, projects, chats und messages
+- [x] Provider-Verwaltung (Ollama, LM Studio, OpenAI-kompatibel), Modellliste abrufen, Fähigkeitstest
+- [x] Chat mit Streaming per SSE, Projekte und Chats anlegen, umbenennen und löschen
+- [x] Auth-Middleware: Bearer-Token bzw. Session-Cookie. In Tauri wird ein Zufallstoken pro Start erzeugt.
+- [x] Frontend: Layout mit drei Spalten, Palette als Design-Tokens, Hell- und Dunkelmodus
+- [x] Tauri: Kern auf 127.0.0.1 mit Zufallsport starten, Port und Token per Command ans Frontend geben, Ersteinrichtung mit Wahl der Betriebsart
+- [x] Dockerfile (Multi-Stage) und `compose.yaml` mit Bind Mount `./data:/data`, Healthcheck
+- [x] CI: `cargo fmt`, `clippy`, `cargo test`, Frontend-Build
 
 **Fertig, wenn:** Ein Chat mit Streaming läuft sowohl per `docker compose up` im Browser als auch in der .app gegen einen Ollama- oder LM-Studio-Endpunkt auf einem anderen Rechner. Die Daten liegen nachweislich im Bind Mount.
 
