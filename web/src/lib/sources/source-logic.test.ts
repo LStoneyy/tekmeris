@@ -1,0 +1,154 @@
+import { describe, it, expect } from 'vitest';
+import {
+	sourceStatusLabel,
+	sourceKindLabel,
+	sourceSubtitle,
+	acceptedUploadTypes,
+	validateUpload,
+	needsPolling,
+	highlightChunkHtml,
+	pageLabel
+} from './source-logic';
+import type { Source } from '../api/types';
+
+function source(overrides: Partial<Source> = {}): Source {
+	return {
+		id: 's1',
+		project_id: 'p1',
+		kind: 'pdf',
+		title: 'Ein Titel',
+		authors: null,
+		year: null,
+		doi: null,
+		url: null,
+		zotero_key: null,
+		citekey: null,
+		file_path: null,
+		fetched_at: null,
+		meta: null,
+		status: 'ready',
+		error: null,
+		created_at: '2026-01-01T00:00:00Z',
+		chunk_count: 0,
+		...overrides
+	};
+}
+
+function file(name: string, sizeBytes: number): File {
+	return new File([new Uint8Array(sizeBytes)], name);
+}
+
+describe('sourceStatusLabel', () => {
+	it('returns German labels for every status', () => {
+		expect(sourceStatusLabel('pending')).toBe('Wartet');
+		expect(sourceStatusLabel('processing')).toBe('Wird verarbeitet');
+		expect(sourceStatusLabel('ready')).toBe('Bereit');
+		expect(sourceStatusLabel('failed')).toBe('Fehlgeschlagen');
+	});
+});
+
+describe('sourceKindLabel', () => {
+	it('returns German labels for every kind', () => {
+		expect(sourceKindLabel('pdf')).toBe('PDF');
+		expect(sourceKindLabel('web')).toBe('Webseite');
+		expect(sourceKindLabel('docx')).toBe('Word-Dokument');
+	});
+});
+
+describe('sourceSubtitle', () => {
+	it('shows authors, year and chunk count', () => {
+		const result = sourceSubtitle(
+			source({ authors: ['Müller', 'Schmidt'], year: 2020, chunk_count: 4 })
+		);
+		expect(result).toBe('Müller, Schmidt, 2020 · 4 Abschnitte');
+	});
+
+	it('uses the singular for a single chunk', () => {
+		expect(sourceSubtitle(source({ chunk_count: 1 }))).toBe('1 Abschnitt');
+	});
+
+	it('shows the host name for web sources', () => {
+		const result = sourceSubtitle(
+			source({ kind: 'web', url: 'https://www.example.com/artikel', chunk_count: 2 })
+		);
+		expect(result).toBe('example.com · 2 Abschnitte');
+	});
+
+	it('falls back to just the chunk count without authors or year', () => {
+		expect(sourceSubtitle(source({ chunk_count: 3 }))).toBe('3 Abschnitte');
+	});
+});
+
+describe('acceptedUploadTypes', () => {
+	it('lists the supported extensions', () => {
+		expect(acceptedUploadTypes).toBe('.pdf,.docx,.md,.markdown,.txt');
+	});
+});
+
+describe('validateUpload', () => {
+	it('accepts a pdf within the size limit', () => {
+		expect(validateUpload(file('aufsatz.pdf', 1024))).toBeNull();
+	});
+
+	it('rejects an unsupported extension', () => {
+		expect(validateUpload(file('bild.png', 1024))).toMatch(/Dateityp/);
+	});
+
+	it('rejects a file over 100 MiB', () => {
+		expect(validateUpload(file('riesig.pdf', 100 * 1024 * 1024 + 1))).toMatch(/groß/);
+	});
+});
+
+describe('needsPolling', () => {
+	it('is true when any source is still pending or processing', () => {
+		expect(needsPolling([source({ status: 'ready' }), source({ status: 'processing' })])).toBe(
+			true
+		);
+	});
+
+	it('is false once everything is ready or failed', () => {
+		expect(needsPolling([source({ status: 'ready' }), source({ status: 'failed' })])).toBe(false);
+	});
+});
+
+describe('pageLabel', () => {
+	it('formats a single page', () => {
+		expect(pageLabel(12, null)).toBe('S. 12');
+		expect(pageLabel(12, 12)).toBe('S. 12');
+	});
+
+	it('formats a page range', () => {
+		expect(pageLabel(12, 13)).toBe('S. 12–13');
+	});
+
+	it('returns an empty string without page info', () => {
+		expect(pageLabel(null, null)).toBe('');
+	});
+});
+
+describe('highlightChunkHtml', () => {
+	it('marks the quote case-insensitively', () => {
+		const html = highlightChunkHtml('Der Vertrag endet am 1. Januar.', 'vertrag endet');
+		expect(html).toBe('Der <mark>Vertrag endet</mark> am 1. Januar.');
+	});
+
+	it('tolerates different whitespace between words', () => {
+		const html = highlightChunkHtml('Zeile eins\nZeile zwei geht weiter', 'eins   Zeile zwei');
+		expect(html).toContain('<mark>eins\nZeile zwei</mark>');
+	});
+
+	it('escapes the surrounding text', () => {
+		const html = highlightChunkHtml('<script>alert(1)</script> Vertrag', 'Vertrag');
+		expect(html).not.toContain('<script>');
+		expect(html).toContain('<mark>Vertrag</mark>');
+	});
+
+	it('marks nothing when there is no quote', () => {
+		expect(highlightChunkHtml('Normaler Text')).toBe('Normaler Text');
+	});
+
+	it('marks nothing when the quote cannot be found', () => {
+		const html = highlightChunkHtml('Ein kurzer Text.', 'nicht enthalten');
+		expect(html).toBe('Ein kurzer Text.');
+	});
+});

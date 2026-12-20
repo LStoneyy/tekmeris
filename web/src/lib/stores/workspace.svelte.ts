@@ -2,6 +2,7 @@ import { appStore } from './app.svelte.ts';
 import { resolveSelectedId, sortByCreatedAtDesc } from './workspace-logic.ts';
 import {
 	ApiError,
+	cancelChat,
 	createChat as apiCreateChat,
 	createProject as apiCreateProject,
 	deleteChat as apiDeleteChat,
@@ -237,9 +238,13 @@ export class WorkspaceStore {
 
 	stop(): void {
 		if (this.activeSend) {
+			const chatId = this.activeSend.chatId;
 			this.activeSend.aborted = true;
 			this.activeSend.controller.abort();
 			this.activeSend = null;
+			void cancelChat(chatId).catch(() => {
+				// Best effort: the stream is already aborted locally either way.
+			});
 		}
 		this.chat = applyAbort(this.chat);
 		this.chatErrorCode = null;

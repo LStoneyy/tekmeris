@@ -1,9 +1,12 @@
 import { readSse } from './sse';
-import { resolveConnection } from './connection';
+import { resolveConnection, type Connection } from './connection';
 import type {
 	AuthStatus,
 	Chat,
 	ChatStreamEvent,
+	Chunk,
+	ChunkDetail,
+	CitationEntry,
 	HealthStatus,
 	Message,
 	Model,
@@ -13,7 +16,14 @@ import type {
 	ProjectMode,
 	Provider,
 	ProviderKind,
-	RemoteModel
+	RemoteModel,
+	RetrievalStatus,
+	SearchResponse,
+	SearchSettingsTestResult,
+	Source,
+	ToolRun,
+	VerificationReport,
+	WebSearchResponse
 } from './types';
 
 export class ApiError extends Error {
@@ -223,6 +233,164 @@ export function listMessages(chatId: string): Promise<Message[]> {
 	return request<Message[]>(`/api/chats/${chatId}/messages`);
 }
 
+export async function cancelChat(chatId: string): Promise<void> {
+	try {
+		await request<void>(`/api/chats/${chatId}/cancel`, { method: 'POST' });
+	} catch (error) {
+		if (error instanceof ApiError && error.status === 404) {
+			return;
+		}
+		throw error;
+	}
+}
+
+export function getMessageToolRuns(messageId: string): Promise<ToolRun[]> {
+	return request<ToolRun[]>(`/api/messages/${messageId}/tool-runs`);
+}
+
+export function listSources(projectId: string): Promise<Source[]> {
+	return request<Source[]>(`/api/projects/${projectId}/sources`);
+}
+
+export function createWebSource(projectId: string, url: string): Promise<Source> {
+	return request<Source>(`/api/projects/${projectId}/sources/web`, {
+		method: 'POST',
+		body: { url }
+	});
+}
+
+export function getSource(id: string): Promise<Source> {
+	return request<Source>(`/api/sources/${id}`);
+}
+
+export function updateSource(id: string, patch: Partial<Source>): Promise<Source> {
+	return request<Source>(`/api/sources/${id}`, { method: 'PATCH', body: patch });
+}
+
+export function deleteSource(id: string): Promise<void> {
+	return request<void>(`/api/sources/${id}`, { method: 'DELETE' });
+}
+
+export function reingestSource(id: string): Promise<void> {
+	return request<void>(`/api/sources/${id}/reingest`, { method: 'POST' });
+}
+
+export function listChunks(
+	sourceId: string,
+	options: { offset?: number; limit?: number } = {}
+): Promise<Chunk[]> {
+	const params = new URLSearchParams();
+	if (options.offset !== undefined) {
+		params.set('offset', String(options.offset));
+	}
+	if (options.limit !== undefined) {
+		params.set('limit', String(options.limit));
+	}
+	const query = params.toString();
+	return request<Chunk[]>(`/api/sources/${sourceId}/chunks${query ? `?${query}` : ''}`);
+}
+
+export function getChunk(id: string): Promise<ChunkDetail> {
+	return request<ChunkDetail>(`/api/chunks/${id}`);
+}
+
+export function search(
+	projectId: string,
+	body: { query: string; limit?: number; source_ids?: string[]; rerank?: boolean }
+): Promise<SearchResponse> {
+	return request<SearchResponse>(`/api/projects/${projectId}/search`, { method: 'POST', body });
+}
+
+export function getRetrievalStatus(): Promise<RetrievalStatus> {
+	return request<RetrievalStatus>('/api/retrieval/status');
+}
+
+export function reindexRetrieval(): Promise<void> {
+	return request<void>('/api/retrieval/reindex', { method: 'POST' });
+}
+
+export function webSearch(
+	projectId: string,
+	body: { query: string; limit?: number }
+): Promise<WebSearchResponse> {
+	return request<WebSearchResponse>(`/api/projects/${projectId}/web-search`, {
+		method: 'POST',
+		body
+	});
+}
+
+export function testSearchSettings(): Promise<SearchSettingsTestResult> {
+	return request<SearchSettingsTestResult>('/api/settings/search/test', { method: 'POST' });
+}
+
+function withAuthHeaders(connection: Connection, headers: Record<string, string>): RequestInit {
+	const init: RequestInit = { headers };
+	if (connection.token) {
+		headers['Authorization'] = `Bearer ${connection.token}`;
+	} else {
+		init.credentials = 'include';
+	}
+	return init;
+}
+
+export async function uploadSource(projectId: string, file: File): Promise<Source> {
+	const connection = await resolveConnection();
+	const headers: Record<string, string> = {};
+	const formData = new FormData();
+	formData.append('file', file);
+	const init = { ...withAuthHeaders(connection, headers), method: 'POST', body: formData };
+
+	let response: Response;
+	try {
+		response = await fetch(`${connection.baseUrl}/api/projects/${projectId}/sources`, init);
+	} catch {
+		throw new ApiError(0, 'network', 'Keine Verbindung zum Server möglich.');
+	}
+
+	const json = parseJson(await response.text());
+	if (!response.ok) {
+		const errorBody = json as ServerErrorBody | undefined;
+		throw new ApiError(
+			response.status,
+			errorBody?.error?.code ?? 'unknown',
+			errorBody?.error?.message ?? `Anfrage fehlgeschlagen (${response.status}).`
+		);
+	}
+	return json as Source;
+}
+
+// Bearer-auth connections cannot attach the Authorization header to a plain
+// <a href> or <img src>, so this only works directly when the connection
+// relies on the browser's own session cookie. Otherwise fetch the bytes via
+// fetchSourceFile and build an object URL from the blob.
+export async function sourceFileUrl(sourceId: string): Promise<string> {
+	const connection = await resolveConnection();
+	return `${connection.baseUrl}/api/sources/${sourceId}/file`;
+}
+
+export async function fetchSourceFile(sourceId: string): Promise<Blob> {
+	const connection = await resolveConnection();
+	const init = withAuthHeaders(connection, {});
+
+	let response: Response;
+	try {
+		response = await fetch(`${connection.baseUrl}/api/sources/${sourceId}/file`, init);
+	} catch {
+		throw new ApiError(0, 'network', 'Keine Verbindung zum Server möglich.');
+	}
+
+	if (!response.ok) {
+		const json = parseJson(await response.text());
+		const errorBody = json as ServerErrorBody | undefined;
+		throw new ApiError(
+			response.status,
+			errorBody?.error?.code ?? 'unknown',
+			errorBody?.error?.message ?? `Anfrage fehlgeschlagen (${response.status}).`
+		);
+	}
+	return response.blob();
+}
+
 export async function* streamChatMessage(
 	chatId: string,
 	body: { content: string; model_id?: string },
@@ -282,6 +450,46 @@ export async function* streamChatMessage(
 				break;
 			case 'delta':
 				yield { type: 'delta', text: parsed.text as string };
+				break;
+			case 'summarizing':
+				yield { type: 'summarizing' };
+				break;
+			case 'tool_start':
+				yield {
+					type: 'tool_start',
+					id: parsed.id as string,
+					tool: parsed.tool as string,
+					arguments: parsed.arguments
+				};
+				break;
+			case 'tool_result':
+				yield {
+					type: 'tool_result',
+					id: parsed.id as string,
+					tool: parsed.tool as string,
+					status: parsed.status as 'ok' | 'error',
+					summary: (parsed.summary as string | null) ?? null,
+					duration_ms: parsed.duration_ms as number,
+					citations: (parsed.citations as CitationEntry[] | undefined) ?? [],
+					data: parsed.data
+				};
+				break;
+			case 'answer_reset':
+				yield { type: 'answer_reset' };
+				break;
+			case 'citations':
+				yield {
+					type: 'citations',
+					entries: (parsed.entries as CitationEntry[] | undefined) ?? [],
+					used: (parsed.used as string[] | undefined) ?? [],
+					unknown: (parsed.unknown as string[] | undefined) ?? []
+				};
+				break;
+			case 'verifying':
+				yield { type: 'verifying' };
+				break;
+			case 'verification':
+				yield { type: 'verification', report: parsed.report as VerificationReport };
 				break;
 			case 'done':
 				yield { type: 'done', message: parsed.message as Message };

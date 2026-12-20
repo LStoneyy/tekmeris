@@ -5,7 +5,9 @@ import {
 	login,
 	createProvider,
 	deleteProvider,
-	streamChatMessage
+	streamChatMessage,
+	uploadSource,
+	cancelChat
 } from './client';
 import { resetConnection } from './connection';
 import type { ChatStreamEvent } from './types';
@@ -147,5 +149,116 @@ describe('streamChatMessage', () => {
 		}
 
 		await expect(run()).rejects.toMatchObject({ status: 422, code: 'model_missing' });
+	});
+
+	it('maps a conflicting turn-in-progress response to an ApiError with code conflict', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				jsonResponse(409, { error: { code: 'conflict', message: 'Turn läuft bereits' } })
+			)
+		);
+
+		async function run(): Promise<void> {
+			const generator = streamChatMessage('chat-1', { content: 'hi' });
+			await generator.next();
+		}
+
+		await expect(run()).rejects.toMatchObject({ status: 409, code: 'conflict' });
+	});
+
+	it('yields the new tool, citation and verification events', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () =>
+				sseResponse([
+					'event: tool_start\ndata: {"id":"t1","tool":"search","arguments":{"query":"x"}}\n\n',
+					'event: tool_result\ndata: {"id":"t1","tool":"search","status":"ok","summary":"2 Treffer","duration_ms":120,"citations":[],"data":null}\n\n',
+					'event: answer_reset\ndata: {}\n\n',
+					'event: citations\ndata: {"entries":[],"used":[],"unknown":["S9"]}\n\n',
+					'event: verifying\ndata: {}\n\n',
+					'event: verification\ndata: {"report":{"sentences":[],"method":"none","counts":{"supported":0,"weak":0,"unsupported":0,"uncited":0,"unchecked":0}}}\n\n'
+				])
+			)
+		);
+
+		const events: ChatStreamEvent[] = [];
+		for await (const event of streamChatMessage('chat-1', { content: 'hi' })) {
+			events.push(event);
+		}
+
+		expect(events).toEqual([
+			{ type: 'tool_start', id: 't1', tool: 'search', arguments: { query: 'x' } },
+			{
+				type: 'tool_result',
+				id: 't1',
+				tool: 'search',
+				status: 'ok',
+				summary: '2 Treffer',
+				duration_ms: 120,
+				citations: [],
+				data: null
+			},
+			{ type: 'answer_reset' },
+			{ type: 'citations', entries: [], used: [], unknown: ['S9'] },
+			{ type: 'verifying' },
+			{
+				type: 'verification',
+				report: {
+					sentences: [],
+					method: 'none',
+					counts: { supported: 0, weak: 0, unsupported: 0, uncited: 0, unchecked: 0 }
+				}
+			}
+		]);
+	});
+});
+
+describe('cancelChat', () => {
+	it('posts to the cancel endpoint', async () => {
+		const fetchMock = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+			expect(path).toBe('/api/chats/chat-1/cancel');
+			expect(init?.method).toBe('POST');
+			return new Response(null, { status: 204 });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		await expect(cancelChat('chat-1')).resolves.toBeUndefined();
+	});
+
+	it('treats a 404 as success', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => jsonResponse(404, { error: { code: 'not_found', message: 'Kein Lauf' } }))
+		);
+
+		await expect(cancelChat('chat-1')).resolves.toBeUndefined();
+	});
+
+	it('still throws for other error statuses', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => jsonResponse(500, { error: { code: 'unknown', message: 'Serverfehler' } }))
+		);
+
+		await expect(cancelChat('chat-1')).rejects.toMatchObject({ status: 500 });
+	});
+});
+
+describe('uploadSource', () => {
+	it('sends a multipart body without setting the content-type header manually', async () => {
+		const fetchMock = vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+			expect(path).toBe('/api/projects/p1/sources');
+			expect(init?.method).toBe('POST');
+			expect(init?.body).toBeInstanceOf(FormData);
+			const headers = init?.headers as Record<string, string> | undefined;
+			expect(headers?.['Content-Type']).toBeUndefined();
+			return jsonResponse(200, { id: 's1', title: 'Datei' });
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		const file = new File(['Inhalt'], 'test.pdf', { type: 'application/pdf' });
+		const source = await uploadSource('p1', file);
+		expect(source).toEqual({ id: 's1', title: 'Datei' });
 	});
 });
