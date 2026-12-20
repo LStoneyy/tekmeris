@@ -303,6 +303,51 @@ async fn unknown_chat_returns_404_before_stream_starts() {
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
 }
 
+/// A panic inside the turn (here: the provider itself panics) must not
+/// leave the SSE stream hanging without a terminal event, and must not
+/// leave the chat stuck as "running" either.
+#[tokio::test]
+async fn panic_in_turn_emits_an_error_event_and_clears_the_running_turn() {
+    let app = build(None).await;
+    let (_project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+
+    app.mock.push_panic_stream();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/messages"),
+            json!({ "content": "hi" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = body_text(resp).await;
+    let events = parse_sse(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, vec!["message_start", "error"]);
+
+    let (_, error_payload) = events.last().unwrap();
+    assert!(error_payload["code"].as_str().is_some());
+    assert!(error_payload["message"].as_str().is_some());
+
+    // The running-turn guard must have been cleared, so a follow-up
+    // message can be sent right away instead of hitting 409.
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/messages"),
+            json!({ "content": "noch einmal" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 async fn provider_error_mid_stream_persists_partial_message_and_emits_error() {
     let app = build(None).await;

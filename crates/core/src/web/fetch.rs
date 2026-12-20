@@ -64,6 +64,12 @@ fn classify_v4(ip: Ipv4Addr) -> IpClass {
     }
 }
 
+/// Builds the IPv4 address embedded in two 16-bit IPv6 segments, as used
+/// by the IPv4-compatible, 6to4 and NAT64 forms below.
+fn embedded_v4(hi: u16, lo: u16) -> Ipv4Addr {
+    Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)
+}
+
 fn classify_v6(ip: Ipv6Addr) -> IpClass {
     let seg = ip.segments();
     if ip.is_loopback() {
@@ -78,6 +84,18 @@ fn classify_v6(ip: Ipv6Addr) -> IpClass {
     } else if (seg[0] & 0xffc0) == 0xfe80 {
         // fe80::/10 link local
         IpClass::LinkLocal
+    } else if seg[0] | seg[1] | seg[2] | seg[3] | seg[4] | seg[5] == 0 {
+        // Deprecated IPv4-compatible form, ::a.b.c.d: the last 32 bits
+        // are a plain IPv4 address, classified the same way. `::` and
+        // `::1` are already handled above, so this is never them.
+        classify_v4(embedded_v4(seg[6], seg[7]))
+    } else if seg[0] == 0x2002 {
+        // 6to4, 2002:AAAA:BBBB::/48: AAAA:BBBB is the embedded IPv4.
+        classify_v4(embedded_v4(seg[1], seg[2]))
+    } else if seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] | seg[3] | seg[4] | seg[5] == 0 {
+        // NAT64 well-known prefix 64:ff9b::/96: the last 32 bits are the
+        // embedded IPv4.
+        classify_v4(embedded_v4(seg[6], seg[7]))
     } else {
         IpClass::Public
     }
@@ -534,6 +552,39 @@ mod tests {
         );
         assert_eq!(
             classify_ip("::ffff:8.8.8.8".parse().unwrap()),
+            IpClass::Public
+        );
+    }
+
+    #[test]
+    fn classify_ipv4_compatible_ipv6() {
+        assert_eq!(
+            classify_ip("::127.0.0.1".parse().unwrap()),
+            IpClass::Loopback
+        );
+        assert_eq!(classify_ip("::10.0.0.1".parse().unwrap()), IpClass::Private);
+        assert_eq!(
+            classify_ip("::0.0.0.0".parse().unwrap()),
+            IpClass::Unspecified
+        );
+        assert_eq!(classify_ip("::8.8.8.8".parse().unwrap()), IpClass::Public);
+    }
+
+    #[test]
+    fn classify_6to4_and_nat64_embedding_private_ipv4() {
+        // 6to4: 2002:AAAA:BBBB::/48 embeds AAAA:BBBB as the IPv4 address,
+        // here 7f00:0001 -> 127.0.0.1.
+        assert_eq!(
+            classify_ip("2002:7f00:0001::".parse().unwrap()),
+            IpClass::Loopback
+        );
+        // NAT64 well-known prefix, embedding 127.0.0.1 in the last 32 bits.
+        assert_eq!(
+            classify_ip("64:ff9b::7f00:1".parse().unwrap()),
+            IpClass::Loopback
+        );
+        assert_eq!(
+            classify_ip("64:ff9b::8.8.8.8".parse().unwrap()),
             IpClass::Public
         );
     }

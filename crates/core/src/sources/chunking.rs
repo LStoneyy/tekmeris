@@ -274,6 +274,11 @@ pub fn chunk_document(doc: &ExtractedDocument, opts: ChunkOptions) -> Vec<ChunkD
     let mut building = Building::new(current_section.clone());
     let mut prev_section_for_overlap: Option<String> = None;
     let mut prev_chunk_tail: Option<String> = None;
+    // The page the chunk currently being built belongs to. `None` means
+    // either nothing has been pushed yet, or the document has no notion
+    // of pages at all (DOCX, Markdown, plain text) - in that case pages
+    // never force a split.
+    let mut current_page: Option<u32> = None;
 
     let finish = |building: &mut Building,
                   drafts: &mut Vec<ChunkDraft>,
@@ -319,7 +324,22 @@ pub fn chunk_document(doc: &ExtractedDocument, opts: ChunkOptions) -> Vec<ChunkD
             // The heading text itself starts the chunk's body too, so a
             // reader sees it even though it also becomes `section`.
             building.push(&unit.text, unit.page);
+            current_page = unit.page;
             continue;
+        }
+
+        // A page boundary always closes the current chunk, so a PDF
+        // chunk's `page_from`/`page_to` is always the same single page
+        // instead of a range - citations can then point at an exact page.
+        if !building.is_empty() && unit.page.is_some() && unit.page != current_page {
+            finish(
+                &mut building,
+                &mut drafts,
+                &mut prev_chunk_tail,
+                &mut prev_section_for_overlap,
+                &opts,
+            );
+            building = Building::new(current_section.clone());
         }
 
         let pieces = split_overlong(&unit.text, opts.max_chars);
@@ -341,6 +361,7 @@ pub fn chunk_document(doc: &ExtractedDocument, opts: ChunkOptions) -> Vec<ChunkD
             }
             building.push(&piece, unit.page);
         }
+        current_page = unit.page;
     }
     finish(
         &mut building,
@@ -409,15 +430,32 @@ mod tests {
     }
 
     #[test]
-    fn page_spanning_chunk_tracks_min_and_max_page() {
+    fn a_page_boundary_always_starts_a_new_chunk() {
+        // A chunk must never span two pages: even though both pages'
+        // text together would easily fit in one chunk, they come out as
+        // two, each pinned to its own single page.
         let doc = doc_from_pages(vec![
             (Some(1), vec![Block::Paragraph("Seite eins.".into())]),
             (Some(2), vec![Block::Paragraph("Seite zwei.".into())]),
         ]);
         let drafts = chunk_document(&doc, ChunkOptions::default());
-        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts.len(), 2);
         assert_eq!(drafts[0].page_from, Some(1));
-        assert_eq!(drafts[0].page_to, Some(2));
+        assert_eq!(drafts[0].page_to, Some(1));
+        assert_eq!(drafts[1].page_from, Some(2));
+        assert_eq!(drafts[1].page_to, Some(2));
+    }
+
+    #[test]
+    fn documents_without_pages_still_pack_freely_across_blocks() {
+        let doc = doc_from_pages(vec![
+            (None, vec![Block::Paragraph("Erster Block.".into())]),
+            (None, vec![Block::Paragraph("Zweiter Block.".into())]),
+        ]);
+        let drafts = chunk_document(&doc, ChunkOptions::default());
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].page_from, None);
+        assert_eq!(drafts[0].page_to, None);
     }
 
     #[test]

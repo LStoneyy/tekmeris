@@ -191,8 +191,8 @@ fn run_run(args: Vec<String>) -> i32 {
 
 fn print_report(report: &tekmeris_eval::scoring::Report) {
     println!(
-        "{:<5} {:<6} {:<12} {:<10} {:<20} {:>8}",
-        "id", "pass", "citation_ok", "answer_ok", "zitierte Seiten", "sek."
+        "{:<5} {:<6} {:<12} {:<18} {:<10} {:<20} {:>8}",
+        "id", "pass", "citation_ok", "citation_in_range", "answer_ok", "zitierte Seiten", "sek."
     );
     for result in &report.results {
         let pages: Vec<String> = result
@@ -207,10 +207,11 @@ fn print_report(report: &tekmeris_eval::scoring::Report) {
             })
             .collect();
         println!(
-            "{:<5} {:<6} {:<12} {:<10} {:<20} {:>8.1}",
+            "{:<5} {:<6} {:<12} {:<18} {:<10} {:<20} {:>8.1}",
             result.id,
             if result.pass { "ok" } else { "fehlt" },
             result.citation_ok,
+            result.citation_page_in_range,
             result.answer_ok,
             pages.join(", "),
             result.duration_ms as f64 / 1000.0,

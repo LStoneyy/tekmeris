@@ -31,6 +31,9 @@ struct State {
     streams: VecDeque<ScriptedStream>,
     received_chat: Vec<ChatRequest>,
     received_stream: Vec<ChatRequest>,
+    /// When set, the next `chat_stream` call panics instead of returning
+    /// a stream, so tests can exercise panic handling in the agent loop.
+    panic_next_stream: bool,
 }
 
 impl MockProvider {
@@ -72,6 +75,12 @@ impl MockProvider {
             .push_back(ScriptedStream { events, delay });
     }
 
+    /// Makes the next `chat_stream` call panic instead of returning a
+    /// stream, for tests that exercise the caller's panic handling.
+    pub fn push_panic_stream(&self) {
+        self.state.lock().unwrap().panic_next_stream = true;
+    }
+
     pub fn received_chat_requests(&self) -> Vec<ChatRequest> {
         self.state.lock().unwrap().received_chat.clone()
     }
@@ -99,6 +108,11 @@ impl LlmProvider for MockProvider {
     async fn chat_stream(&self, request: ChatRequest) -> Result<ChatStream, LlmError> {
         let scripted = {
             let mut guard = self.state.lock().unwrap();
+            if guard.panic_next_stream {
+                guard.panic_next_stream = false;
+                drop(guard);
+                panic!("MockProvider: scripted panic in chat_stream");
+            }
             guard.received_stream.push(request);
             guard.streams.pop_front().unwrap_or_default()
         };

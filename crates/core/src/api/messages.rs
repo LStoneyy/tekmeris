@@ -6,6 +6,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
+use futures::FutureExt;
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -121,7 +122,10 @@ pub async fn cancel(
 ) -> ApiResult<StatusCode> {
     chats::get(&state.pool, &chat_id).await?;
     let token = {
-        let guard = state.running_turns.lock().unwrap();
+        let guard = state
+            .running_turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         guard.get(&chat_id).cloned()
     };
     match token {
@@ -499,7 +503,10 @@ pub async fn create(
 
     let cancel_token = tokio_util::sync::CancellationToken::new();
     {
-        let mut guard = state.running_turns.lock().unwrap();
+        let mut guard = state
+            .running_turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if guard.contains_key(&chat_id) {
             return Err(ApiError::TurnInProgress);
         }
@@ -576,8 +583,28 @@ pub async fn create(
             history_summary: history_summary.summary,
         };
 
-        let outcome = agent::run_turn(turn_deps, agent_tx, cancel_token).await;
+        let turn_result =
+            std::panic::AssertUnwindSafe(agent::run_turn(turn_deps, agent_tx, cancel_token))
+                .catch_unwind()
+                .await;
         let _ = forward_task.await;
+
+        let outcome = match turn_result {
+            Ok(outcome) => outcome,
+            Err(_panic) => {
+                tracing::error!(chat_id, "run_turn panicked");
+                let _ = tx
+                    .send(sse_event(
+                        "error",
+                        json!({
+                            "code": "internal_error",
+                            "message": "Beim Verarbeiten der Antwort ist ein unerwarteter Fehler aufgetreten.",
+                        }),
+                    ))
+                    .await;
+                return;
+            }
+        };
 
         let has_partial = !outcome.content.trim().is_empty() || !outcome.tool_runs.is_empty();
 

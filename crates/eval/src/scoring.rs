@@ -96,8 +96,26 @@ fn page_in_range(page: i64, page_from: Option<i64>, page_to: Option<i64>) -> boo
 }
 
 /// Whether at least one of `used` points at the question's expected
-/// source and covers its expected page.
+/// source and names its expected page exactly (`page_from == page_to ==`
+/// the expected page). Chunks never cross a page boundary, so a correct
+/// citation should always be this exact; a citation whose range merely
+/// covers the expected page without naming it exactly does not count
+/// here, see [`citation_page_in_range`] for that looser check.
 pub fn citation_ok(question: &Question, used: &[CitedPage]) -> bool {
+    let expected_stem = source_stem(&question.source);
+    used.iter().any(|cited| {
+        cited.source_title.to_lowercase() == expected_stem
+            && cited.page_from == Some(question.page)
+            && cited.page_to == Some(question.page)
+    })
+}
+
+/// The previous, looser version of [`citation_ok`]: true if at least one
+/// used citation names the expected source and its page range merely
+/// covers the expected page (a range, or just one bound known). Kept as
+/// a separately reported field so the eval can still distinguish "close
+/// but not page-exact" from "wrong source entirely".
+pub fn citation_page_in_range(question: &Question, used: &[CitedPage]) -> bool {
     let expected_stem = source_stem(&question.source);
     used.iter().any(|cited| {
         cited.source_title.to_lowercase() == expected_stem
@@ -121,6 +139,10 @@ pub struct QuestionResult {
     pub id: String,
     pub pass: bool,
     pub citation_ok: bool,
+    /// The looser, pre-page-exact check: true if a used citation's page
+    /// range merely covers the expected page. Reported alongside
+    /// `citation_ok` so a "close but not exact" miss is visible.
+    pub citation_page_in_range: bool,
     pub answer_ok: bool,
     pub cited_pages: Vec<CitedPage>,
     pub used_labels: Vec<String>,
@@ -147,11 +169,13 @@ pub fn score(
     error: Option<String>,
 ) -> QuestionResult {
     let citation_ok = error.is_none() && citation_ok(question, &cited_pages);
+    let citation_page_in_range = error.is_none() && citation_page_in_range(question, &cited_pages);
     let answer_ok = error.is_none() && answer_ok(question, answer);
     QuestionResult {
         id: question.id.clone(),
         pass: citation_ok && answer_ok,
         citation_ok,
+        citation_page_in_range,
         answer_ok,
         cited_pages,
         used_labels,
@@ -215,12 +239,33 @@ mod tests {
     }
 
     #[test]
-    fn citation_ok_checks_the_page_range() {
+    fn citation_ok_requires_the_exact_page() {
         let q = question();
-        assert!(citation_ok(&q, &[cited("stadtklima", Some(1), Some(4))]));
-        assert!(!citation_ok(&q, &[cited("stadtklima", Some(4), Some(6))]));
-        assert!(citation_ok(&q, &[cited("stadtklima", Some(3), None)]));
+        assert!(citation_ok(&q, &[cited("stadtklima", Some(3), Some(3))]));
+        assert!(!citation_ok(&q, &[cited("stadtklima", Some(1), Some(4))]));
+        assert!(!citation_ok(&q, &[cited("stadtklima", Some(3), None)]));
         assert!(!citation_ok(&q, &[cited("stadtklima", None, None)]));
+    }
+
+    #[test]
+    fn citation_page_in_range_accepts_a_covering_range() {
+        let q = question();
+        assert!(citation_page_in_range(
+            &q,
+            &[cited("stadtklima", Some(1), Some(4))]
+        ));
+        assert!(!citation_page_in_range(
+            &q,
+            &[cited("stadtklima", Some(4), Some(6))]
+        ));
+        assert!(citation_page_in_range(
+            &q,
+            &[cited("stadtklima", Some(3), None)]
+        ));
+        assert!(!citation_page_in_range(
+            &q,
+            &[cited("stadtklima", None, None)]
+        ));
     }
 
     #[test]
