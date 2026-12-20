@@ -1,1 +1,74 @@
 @import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+	/* raw palette, mode-independent */
+	--palette-bordeaux: #4e0110;
+	--palette-rotbraun: #881600;
+	--palette-orange: #c16200;
+	--palette-gelb: #e3e36a;
+	--palette-lindgruen: #cbff8c;
+	--palette-cream: #faf7f2;
+	--palette-dark: #1a0a0c;
+
+	/* light mode semantic tokens */
+	--background: var(--palette-cream);
+	--foreground: var(--palette-bordeaux);
+	--primary: var(--palette-bordeaux);
+	--primary-foreground: var(--palette-cream);
+	--accent: var(--palette-bordeaux);
+	--accent-foreground: var(--palette-cream);
+	--link: var(--palette-rotbraun);
+	--warning: var(--palette-orange);
+	--highlight: var(--palette-gelb);
+	--highlight-foreground: var(--palette-dark);
+	--border: color-mix(in srgb, var(--foreground) 15%, var(--background));
+	--muted-foreground: color-mix(in srgb, var(--foreground) 60%, var(--background));
+	--ring: var(--primary);
+}
+
+.dark {
+	--background: var(--palette-dark);
+	--foreground: var(--palette-cream);
+	--primary: var(--palette-lindgruen);
+	--primary-foreground: var(--palette-dark);
+	--accent: var(--palette-lindgruen);
+	--accent-foreground: var(--palette-dark);
+	--link: var(--palette-rotbraun);
+	--warning: var(--palette-orange);
+	--highlight: var(--palette-gelb);
+	--highlight-foreground: var(--palette-dark);
+	--border: color-mix(in srgb, var(--foreground) 18%, var(--background));
+	--muted-foreground: color-mix(in srgb, var(--foreground) 55%, var(--background));
+	--ring: var(--primary);
+}
+
+@theme inline {
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-link: var(--link);
+	--color-warning: var(--warning);
+	--color-highlight: var(--highlight);
+	--color-highlight-foreground: var(--highlight-foreground);
+	--color-border: var(--border);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-ring: var(--ring);
+	--font-sans:
+		ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
+body {
+	background-color: var(--background);
+	color: var(--foreground);
+	font-family: var(--font-sans);
+}
+
+*:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 2px;
+}

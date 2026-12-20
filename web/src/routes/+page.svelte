@@ -1,2 +1,12 @@
-<h1>Welcome to SvelteKit</h1>
-<p>Visit <a href="https://svelte.dev/docs/kit">svelte.dev/docs/kit</a> to read the documentation</p>
+<script lang="ts">
+	import AppShell from '#lib/components/AppShell.svelte';
+</script>
+
+<AppShell>
+	{#snippet sidebar()}
+		<p class="text-sm text-muted-foreground">Projekte folgen.</p>
+	{/snippet}
+	<div class="flex h-full items-center justify-center p-6">
+		<p class="text-sm text-muted-foreground">Chat folgt.</p>
+	</div>
+</AppShell>
