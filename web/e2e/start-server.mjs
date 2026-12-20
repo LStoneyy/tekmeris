@@ -19,7 +19,9 @@ const child = spawn(binary, [], {
 		...process.env,
 		TEKMERIS_DATA_DIR: dataDir,
 		TEKMERIS_BIND: bind,
-		TEKMERIS_TOKEN: token
+		TEKMERIS_TOKEN: token,
+		// No model downloads in tests; search runs on full text.
+		TEKMERIS_LOCAL_MODELS: 'off'
 	},
 	stdio: 'inherit'
 });

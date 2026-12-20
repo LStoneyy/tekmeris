@@ -130,27 +130,70 @@ function escapeRegExp(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Matches the quote word by word with `\s+` between them, so a quote that
-// got re-wrapped across lines (or had its spacing normalised somewhere
-// along the way) still lands on the right spot in the chunk.
+// A `quote` handed in from the chat is usually a whole claim sentence, not
+// the exact words of the chunk, so looking for the sentence itself in the
+// chunk almost never matches. If the sentence carries a literal quoted
+// span ("…" or „…"), that is the part the model actually copied out of the
+// excerpt, so try that first.
+const QUOTED_SPAN_PATTERNS = [/„([^“]+)“/, /"([^"]+)"/];
+
+function extractQuotedSpan(text: string): string | null {
+	for (const pattern of QUOTED_SPAN_PATTERNS) {
+		const match = text.match(pattern);
+		if (match && match[1].trim().length > 0) {
+			return match[1].trim();
+		}
+	}
+	return null;
+}
+
+function toWords(text: string): string[] {
+	return text.split(/\s+/).filter((word) => word.length > 0);
+}
+
+// Matches a run of words word by word with `\s+` between them, so a quote
+// that got re-wrapped across lines (or had its spacing normalised
+// somewhere along the way) still lands on the right spot in the chunk.
+function findWordRun(chunkText: string, words: string[]): RegExpMatchArray | null {
+	if (words.length === 0) {
+		return null;
+	}
+	const pattern = words.map((word) => escapeRegExp(word)).join('\\s+');
+	try {
+		return chunkText.match(new RegExp(pattern, 'i'));
+	} catch {
+		return null;
+	}
+}
+
+const MIN_SHARED_WORDS = 3;
+
+// No literal quote to go on: fall back to the longest run of consecutive
+// words from the sentence that still occurs, in that order, in the chunk.
+// Below three words a "shared run" is too likely to be a coincidence
+// (articles, prepositions, …), so that counts as no match at all.
+function longestSharedWordRun(chunkText: string, words: string[]): RegExpMatchArray | null {
+	for (let length = words.length; length >= MIN_SHARED_WORDS; length -= 1) {
+		for (let start = 0; start + length <= words.length; start += 1) {
+			const found = findWordRun(chunkText, words.slice(start, start + length));
+			if (found) {
+				return found;
+			}
+		}
+	}
+	return null;
+}
+
 export function highlightChunkHtml(chunkText: string, quote?: string | null): string {
 	const trimmedQuote = quote?.trim();
 	if (!trimmedQuote) {
 		return escapeHtml(chunkText);
 	}
 
-	const words = trimmedQuote.split(/\s+/).filter((word) => word.length > 0);
-	if (words.length === 0) {
-		return escapeHtml(chunkText);
-	}
-
-	const pattern = words.map((word) => escapeRegExp(word)).join('\\s+');
-
-	let match: RegExpMatchArray | null;
-	try {
-		match = chunkText.match(new RegExp(pattern, 'i'));
-	} catch {
-		match = null;
+	const quotedSpan = extractQuotedSpan(trimmedQuote);
+	let match = quotedSpan ? findWordRun(chunkText, toWords(quotedSpan)) : null;
+	if (!match) {
+		match = longestSharedWordRun(chunkText, toWords(trimmedQuote));
 	}
 
 	if (!match || match.index === undefined) {

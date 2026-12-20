@@ -129,9 +129,9 @@ describe('pageLabel', () => {
 });
 
 describe('highlightChunkHtml', () => {
-	it('marks the quote case-insensitively', () => {
-		const html = highlightChunkHtml('Der Vertrag endet am 1. Januar.', 'vertrag endet');
-		expect(html).toBe('Der <mark>Vertrag endet</mark> am 1. Januar.');
+	it('marks a shared run of at least three words, case-insensitively', () => {
+		const html = highlightChunkHtml('Der Vertrag endet am 1. Januar.', 'vertrag endet am');
+		expect(html).toBe('Der <mark>Vertrag endet am</mark> 1. Januar.');
 	});
 
 	it('tolerates different whitespace between words', () => {
@@ -140,9 +140,12 @@ describe('highlightChunkHtml', () => {
 	});
 
 	it('escapes the surrounding text', () => {
-		const html = highlightChunkHtml('<script>alert(1)</script> Vertrag', 'Vertrag');
+		const html = highlightChunkHtml(
+			'<script>alert(1)</script> Wichtiger Vertrag hier',
+			'Wichtiger Vertrag hier'
+		);
 		expect(html).not.toContain('<script>');
-		expect(html).toContain('<mark>Vertrag</mark>');
+		expect(html).toContain('<mark>Wichtiger Vertrag hier</mark>');
 	});
 
 	it('marks nothing when there is no quote', () => {
@@ -152,6 +155,34 @@ describe('highlightChunkHtml', () => {
 	it('marks nothing when the quote cannot be found', () => {
 		const html = highlightChunkHtml('Ein kurzer Text.', 'nicht enthalten');
 		expect(html).toBe('Ein kurzer Text.');
+	});
+
+	it('marks nothing when fewer than three words are shared', () => {
+		const html = highlightChunkHtml('Ein kurzer Text über Verträge.', 'ein ganz anderer Satz');
+		expect(html).toBe('Ein kurzer Text über Verträge.');
+	});
+
+	it('prefers a literal quoted span over the rest of the sentence', () => {
+		const chunk = 'Der Leuchtturm von Westerland wurde 1913 erbaut und ist 42 Meter hoch.';
+		const sentence = 'Laut der Fundstelle gilt: "Leuchtturm von Westerland wurde 1913 erbaut".';
+		const html = highlightChunkHtml(chunk, sentence);
+		expect(html).toContain('<mark>Leuchtturm von Westerland wurde 1913 erbaut</mark>');
+	});
+
+	it('also recognises German low-high quotation marks', () => {
+		const chunk = 'Die Fassade zeigt eine kernaussage zwei direkt am Eingang.';
+		const sentence = 'Es gilt „kernaussage zwei“ laut dem Dokument.';
+		const html = highlightChunkHtml(chunk, sentence);
+		expect(html).toContain('<mark>kernaussage zwei</mark>');
+	});
+
+	it('falls back to the longest shared word run when the quoted span is not in the chunk', () => {
+		const chunk = 'Der Nordturm wurde im Jahr 1913 errichtet und 1998 renoviert.';
+		const sentence =
+			'Angeblich steht hier "ein ganz anderer Satz", aber der Nordturm wurde im Jahr 1913 stand schon damals.';
+		const html = highlightChunkHtml(chunk, sentence);
+		const marked = html.match(/<mark>([^<]+)<\/mark>/)?.[1];
+		expect(marked?.toLowerCase()).toBe('der nordturm wurde im jahr 1913');
 	});
 });
 

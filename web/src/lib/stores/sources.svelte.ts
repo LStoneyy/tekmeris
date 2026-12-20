@@ -32,7 +32,7 @@ export class SourcesStore {
 	uploading: UploadFailure[] = $state([]);
 	viewer: ViewerState | null = $state(null);
 	activeTab: SourcesTab = $state('sources');
-	panelOpen = $state(false);
+	panelOpen = $state(true);
 
 	private projectId: string | null = null;
 	private pollTimer: ReturnType<typeof setInterval> | null = null;

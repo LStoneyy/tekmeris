@@ -14,6 +14,9 @@ pub struct Config {
     /// default, which means no CORS layer is added and behaviour is
     /// unchanged from before CORS support existed.
     pub cors_origins: Vec<String>,
+    /// Whether the embedding model and the reranker are loaded (and, on
+    /// first use, downloaded). Off means search works on full text only.
+    pub local_models: bool,
 }
 
 impl Config {
@@ -41,6 +44,7 @@ mod tests {
             bind: "127.0.0.1:8080".parse().unwrap(),
             token: None,
             cors_origins: Vec::new(),
+            local_models: true,
         };
         assert_eq!(
             cfg.db_path(),

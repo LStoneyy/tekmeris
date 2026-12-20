@@ -181,7 +181,7 @@
 					<p class="mt-1 text-sm text-warning" role="alert">{webError}</p>
 				{/if}
 			</div>
-			<Button onclick={handleAddWeb}>Hinzufügen</Button>
+			<Button onclick={handleAddWeb} data-testid="source-web-submit">Hinzufügen</Button>
 		</div>
 	{/if}
 

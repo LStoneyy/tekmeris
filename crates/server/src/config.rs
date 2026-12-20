@@ -54,12 +54,24 @@ pub fn load_config(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Confi
         .map(|raw| parse_cors_origins(&raw))
         .unwrap_or_default();
 
+    let local_models = env("TEKMERIS_LOCAL_MODELS")
+        .map(|raw| !is_off(&raw))
+        .unwrap_or(true);
+
     Ok(Config {
         data_dir,
         bind,
         token,
         cors_origins,
+        local_models,
     })
+}
+
+fn is_off(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "0" | "off" | "false" | "no"
+    )
 }
 
 /// Parses a comma-separated list of origins, trimming whitespace and
@@ -154,6 +166,18 @@ mod tests {
         let data_dir = tmp.path().to_string_lossy().to_string();
         let cfg = load_config(env_map(&[("TEKMERIS_DATA_DIR", &data_dir)])).unwrap();
         assert_eq!(cfg.token, None);
+    }
+
+    #[test]
+    fn local_models_are_on_unless_switched_off() {
+        let cfg = load_config(|_| None).unwrap();
+        assert!(cfg.local_models);
+        for value in ["off", "0", "false", " No "] {
+            let cfg =
+                load_config(|key| (key == "TEKMERIS_LOCAL_MODELS").then(|| value.to_string()))
+                    .unwrap();
+            assert!(!cfg.local_models, "{value}");
+        }
     }
 
     #[test]

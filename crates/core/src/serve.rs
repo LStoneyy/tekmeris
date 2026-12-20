@@ -22,6 +22,9 @@ async fn build_embedder_and_reranker(
     pool: &sqlx::SqlitePool,
     config: &Config,
 ) -> anyhow::Result<(Option<Arc<dyn Embedder>>, Option<Arc<dyn Reranker>>)> {
+    if !config.local_models {
+        return Ok((None, None));
+    }
     use crate::retrieval::fastembed::{confine_hf_downloads, FastEmbedder, FastReranker};
 
     let settings = db::settings::get_all(pool).await?;

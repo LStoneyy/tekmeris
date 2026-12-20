@@ -44,6 +44,7 @@ pub fn build_core_config(data_dir: PathBuf, bind: SocketAddr, token: String) -> 
         bind,
         token: Some(token),
         cors_origins: app_cors_origins(),
+        local_models: true,
     }
 }
 

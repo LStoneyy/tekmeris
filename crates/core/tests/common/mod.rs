@@ -48,6 +48,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         bind: "127.0.0.1:0".parse().unwrap(),
         token: token.map(|s| s.to_string()),
         cors_origins: cors_origins.iter().map(|s| s.to_string()).collect(),
+        local_models: false,
     };
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");

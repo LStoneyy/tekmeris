@@ -1,6 +1,8 @@
 // Small stand-in for an OpenAI-compatible endpoint, used only by the e2e
 // suite. No dependencies on purpose: it just needs to speak enough of the
-// /v1 surface for the capability probe and the chat flow to work.
+// /v1 surface for the capability probe and the chat flow to work. It also
+// answers a tiny SearXNG-shaped `/search` route so the web-search settings
+// and tool-card specs have something real to hit.
 import http from 'node:http';
 
 const port = Number(process.env.MOCK_LLM_PORT ?? 4319);
@@ -29,6 +31,45 @@ function answerFor(userText) {
 	return `Antwort auf: ${userText}\n\n- Erster Punkt\n- Zweiter Punkt\n- Dritter Punkt`;
 }
 
+// Pulls the text of the first retrieved excerpt (`[S1] Titel — …\n<text>`)
+// out of whatever system message the server built from `search_sources`,
+// so the cited sentence below can quote real words from the document.
+function firstExcerptQuote(messages) {
+	for (const message of messages ?? []) {
+		if (typeof message.content !== 'string') {
+			continue;
+		}
+		const match = message.content.match(/(?:^|\n)\[S1\] [^\n]*\n([^\n]+)/);
+		if (match) {
+			return match[1].trim();
+		}
+	}
+	return null;
+}
+
+function hasExcerptLabel(messages) {
+	return (messages ?? []).some(
+		(message) => typeof message.content === 'string' && /(?:^|\n)\[S\d+\] /.test(message.content)
+	);
+}
+
+// Builds the two-sentence answer the suite expects once sources were
+// retrieved: one sentence that quotes the excerpt and carries `[S1]`, and
+// one plain factual sentence with no label at all, so the UI has both a
+// citation marker and an "ohne Beleg" mark to show. When the question
+// contains `SCHWACH`, the quoted sentence carries that word too, so the
+// later verification request (which only ever sees the answer text, not
+// the original question) can tell it apart and grade it as `weak`.
+function citedAnswerFor(userText, messages) {
+	const quote = firstExcerptQuote(messages) ?? 'die Angabe aus der Fundstelle';
+	const words = quote.split(/\s+/).filter(Boolean).slice(0, 6).join(' ');
+	const marker = userText.includes('SCHWACH') ? ' SCHWACH' : '';
+	const firstSentence = `Laut der Fundstelle gilt${marker}: "${words}" [S1].`;
+	const secondSentence =
+		'Der weltweite Bedarf an vergleichbaren Anlagen steigt seit Jahren spürbar und stetig an.';
+	return `${firstSentence} ${secondSentence}`;
+}
+
 function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -45,7 +86,7 @@ function chunkWords(words, size) {
 	return chunks;
 }
 
-async function streamAnswer(res, userText, slow) {
+async function streamAnswer(res, answerText, slow) {
 	res.writeHead(200, {
 		'Content-Type': 'text/event-stream',
 		'Cache-Control': 'no-cache',
@@ -62,8 +103,7 @@ async function streamAnswer(res, userText, slow) {
 		await sleep(delay);
 	}
 
-	const answer = answerFor(userText);
-	const chunks = slow ? chunkWords(answer.split(' '), 3) : answer.split(' ');
+	const chunks = slow ? chunkWords(answerText.split(' '), 3) : answerText.split(' ');
 	for (const chunk of chunks) {
 		sseChunk(res, {
 			choices: [{ index: 0, delta: { content: `${chunk} ` }, finish_reason: null }]
@@ -72,6 +112,52 @@ async function streamAnswer(res, userText, slow) {
 	}
 
 	sseChunk(res, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	res.write('data: [DONE]\n\n');
+	res.end();
+}
+
+// Streams an OpenAI-shaped tool call: a first delta that carries the call's
+// id/name, then the arguments split across a couple of deltas (providers
+// usually dribble the JSON out piece by piece), then `finish_reason:
+// "tool_calls"`.
+async function streamToolCall(res, name, args) {
+	res.writeHead(200, {
+		'Content-Type': 'text/event-stream',
+		'Cache-Control': 'no-cache',
+		Connection: 'keep-alive'
+	});
+
+	sseChunk(res, {
+		choices: [
+			{
+				index: 0,
+				delta: {
+					tool_calls: [
+						{ index: 0, id: 'call_1', type: 'function', function: { name, arguments: '' } }
+					]
+				},
+				finish_reason: null
+			}
+		]
+	});
+	await sleep(10);
+
+	const argsText = JSON.stringify(args);
+	const mid = Math.ceil(argsText.length / 2);
+	for (const piece of [argsText.slice(0, mid), argsText.slice(mid)]) {
+		sseChunk(res, {
+			choices: [
+				{
+					index: 0,
+					delta: { tool_calls: [{ index: 0, function: { arguments: piece } }] },
+					finish_reason: null
+				}
+			]
+		});
+		await sleep(10);
+	}
+
+	sseChunk(res, { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
 	res.write('data: [DONE]\n\n');
 	res.end();
 }
@@ -125,10 +211,80 @@ function plainResponse(userText) {
 	};
 }
 
+// The verification step sends one non-streaming request whose system
+// message starts with this instruction and a user message listing the
+// claims as "1. Aussage: "…"". It never sees the original chat question,
+// only the answer text, so a claim is graded `weak` when its own text
+// carries the `SCHWACH` marker `citedAnswerFor` put there.
+function isVerificationRequest(messages) {
+	return (messages ?? []).some(
+		(message) =>
+			message.role === 'system' &&
+			typeof message.content === 'string' &&
+			message.content.includes('Du prüfst, ob Textausschnitte Aussagen belegen')
+	);
+}
+
+function verificationResponse(messages) {
+	const text = (messages ?? [])
+		.map((message) => (typeof message.content === 'string' ? message.content : ''))
+		.join('\n');
+	const results = [];
+	const claimPattern = /(\d+)\.\s*Aussage:\s*"([^"]*)"/g;
+	let match;
+	while ((match = claimPattern.exec(text))) {
+		const n = Number(match[1]);
+		const weak = match[2].includes('SCHWACH');
+		results.push({
+			n,
+			verdict: weak ? 'weak' : 'supported',
+			reason: weak ? 'nur teilweise gedeckt' : 'durch Fundstelle gedeckt'
+		});
+	}
+	return {
+		id: 'mock-verify',
+		choices: [
+			{
+				index: 0,
+				message: { role: 'assistant', content: JSON.stringify({ results }) },
+				finish_reason: 'stop'
+			}
+		]
+	};
+}
+
+function offersTool(body, name) {
+	return Array.isArray(body.tools) && body.tools.some((t) => t?.function?.name === name);
+}
+
 const server = http.createServer(async (req, res) => {
 	if (req.method === 'GET' && req.url === '/v1/models') {
 		const body = JSON.stringify({
 			data: MODELS.map((id) => ({ id, object: 'model' }))
+		});
+		res.writeHead(200, { 'Content-Type': 'application/json' });
+		res.end(body);
+		return;
+	}
+
+	// Tiny SearXNG-compatible JSON search endpoint, used by the search
+	// settings and web-search tool specs.
+	if (req.method === 'GET' && req.url.startsWith('/search')) {
+		const body = JSON.stringify({
+			results: [
+				{
+					title: 'Mock-Treffer eins',
+					url: 'https://example.org/mock-eins',
+					content: 'Erster Treffer der Mock-Suche.',
+					engine: 'mock'
+				},
+				{
+					title: 'Mock-Treffer zwei',
+					url: 'https://example.org/mock-zwei',
+					content: 'Zweiter Treffer der Mock-Suche.',
+					engine: 'mock'
+				}
+			]
 		});
 		res.writeHead(200, { 'Content-Type': 'application/json' });
 		res.end(body);
@@ -154,13 +310,23 @@ const server = http.createServer(async (req, res) => {
 			return;
 		}
 
-		// Only the capability probe offers this tool; real chat turns also send
-		// tools but expect a normal answer from the mock.
-		const offersProbeTool =
-			Array.isArray(body.tools) && body.tools.some((t) => t?.function?.name === 'get_weather');
-		if (offersProbeTool) {
+		if (isVerificationRequest(body.messages)) {
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(verificationResponse(body.messages)));
+			return;
+		}
+
+		// Only the capability probe offers this tool; real chat turns also
+		// send tools but expect a normal answer from the mock.
+		if (offersTool(body, 'get_weather')) {
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify(toolCallResponse()));
+			return;
+		}
+
+		const hasToolResult = (body.messages ?? []).some((m) => m.role === 'tool');
+		if (offersTool(body, 'web_search') && userText.includes('WEBSUCHE') && !hasToolResult) {
+			await streamToolCall(res, 'web_search', { query: userText });
 			return;
 		}
 
@@ -172,7 +338,10 @@ const server = http.createServer(async (req, res) => {
 
 		if (body.stream) {
 			const slow = userText.includes('LANGSAM');
-			await streamAnswer(res, userText, slow);
+			const answerText = hasExcerptLabel(body.messages)
+				? citedAnswerFor(userText, body.messages)
+				: answerFor(userText);
+			await streamAnswer(res, answerText, slow);
 			return;
 		}
 
