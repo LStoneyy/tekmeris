@@ -1,0 +1,82 @@
+[
+  {
+    "id": "q01",
+    "question": "Wie viele Messstationen kamen bei der Untersuchung des Stadtklimas in Lindenau zum Einsatz?",
+    "source": "stadtklima.pdf",
+    "page": 2,
+    "answer_contains": ["14 Messstationen"],
+    "note": "Steht im Abschnitt zur Methodik der Messreihe."
+  },
+  {
+    "id": "q02",
+    "question": "Um wie viel Grad war die Innenstadt von Lindenau nachts im Mittel wärmer als das Umland?",
+    "source": "stadtklima.pdf",
+    "page": 3,
+    "answer_contains": [["5,4 Grad", "5,4 °C"]],
+    "note": "Intensität der städtischen Wärmeinsel aus dem Ergebnisteil."
+  },
+  {
+    "id": "q03",
+    "question": "Wie viel Wasser speichert ein extensives Gründach mit 8 cm Substrat je Quadratmeter, bevor Wasser abläuft?",
+    "source": "stadtklima.pdf",
+    "page": 4,
+    "answer_contains": ["25 Liter"],
+    "note": "Aus dem Abschnitt zur Wirkung von Gründächern."
+  },
+  {
+    "id": "q04",
+    "question": "Wie hoch ist die städtische Förderung je Quadratmeter begrünter Dachfläche in Lindenau?",
+    "source": "stadtklima.pdf",
+    "page": 5,
+    "answer_contains": ["12 Euro"],
+    "note": "Aus dem Abschnitt zu Kosten und Förderung."
+  },
+  {
+    "id": "q05",
+    "question": "Wie lange müssen Rechnungen im Beispielunternehmen aufbewahrt werden?",
+    "source": "aufbewahrung.pdf",
+    "page": 2,
+    "answer_contains": [["10 Jahre", "zehn Jahre"]],
+    "note": "Aus dem Abschnitt zu Rechnungen und Buchungsbelegen."
+  },
+  {
+    "id": "q06",
+    "question": "Bis zu welchem Datum müssen die Unterlagen des Vorjahres spätestens an die Steuerberatung übergeben werden?",
+    "source": "aufbewahrung.pdf",
+    "page": 3,
+    "answer_contains": ["15. Februar"],
+    "note": "Aus dem Abschnitt zu Zuständigkeiten und Übergabefristen."
+  },
+  {
+    "id": "q07",
+    "question": "Wie lange werden Personalunterlagen nach dem Ende eines Arbeitsverhältnisses im Beispielunternehmen aufbewahrt?",
+    "source": "aufbewahrung.pdf",
+    "page": 4,
+    "answer_contains": [["3 Jahre", "drei Jahre"]],
+    "note": "Regelfall aus dem Abschnitt zu Personalunterlagen, ohne die Ausnahme für Arbeitsunfälle."
+  },
+  {
+    "id": "q08",
+    "question": "Wie viele Minuten vor dem vollständigen Vergessen sollte laut der im Skript zitierten Studie am besten wiederholt werden?",
+    "source": "gedaechtnis.pdf",
+    "page": 3,
+    "answer_contains": [["14 Minuten", "vierzehn Minuten"]],
+    "note": "Zentrales Ergebnis der Studie zum optimalen Wiederholungszeitpunkt."
+  },
+  {
+    "id": "q09",
+    "question": "Wie viel Prozent des gelernten Stoffes sind ohne jede Wiederholung nach 24 Stunden noch abrufbar?",
+    "source": "gedaechtnis.pdf",
+    "page": 4,
+    "answer_contains": ["33 Prozent"],
+    "note": "Aus dem Abschnitt zu Vergessensraten ohne Wiederholung."
+  },
+  {
+    "id": "q10",
+    "question": "Wer untersuchte laut dem Skript den Unterschied zwischen verschachteltem und geblocktem Üben?",
+    "source": "gedaechtnis.pdf",
+    "page": 5,
+    "answer_contains": ["Santos"],
+    "note": "Name der im Skript referenzierten Untersuchung."
+  }
+]

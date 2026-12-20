@@ -1,0 +1,45 @@
+# Grundlagen des verteilten Lernens und der Gedächtnisforschung
+
+Dieses Skript begleitet die Einführungsvorlesung zur Gedächtnisforschung und stellt die wissenschaftlichen Grundlagen des verteilten Lernens vor, das im Alltag meist als Spaced Repetition bekannt ist. Ausgangspunkt ist die klassische Vergessenskurve, die der Psychologe Hermann Ebbinghaus Ende des 19. Jahrhunderts anhand sinnloser Silbenreihen beschrieb: Ohne jede Wiederholung geht neu gelernter Stoff in den ersten Stunden besonders schnell wieder verloren, danach verlangsamt sich der Verlust zunehmend.
+
+Aus dieser Beobachtung leitet sich die zentrale Idee des verteilten Lernens ab: Wird derselbe Stoff mehrfach wiederholt, und liegen diese Wiederholungen jeweils kurz vor dem vollständigen Vergessen, dann verlangsamt sich die Vergessenskurve bei jeder weiteren Wiederholung spürbar. Die folgenden Abschnitte stellen die wichtigsten Begriffe, eine einschlägige Untersuchung zum optimalen Wiederholungszeitpunkt sowie praktische Anwendungen vor.
+\f
+# Begriffe und Wiederholungsschema
+
+Unter Spaced Repetition versteht man ein Lernverfahren, bei dem einzelne Lerneinheiten nicht am Stück, sondern über wachsende Zeitabstände verteilt wiederholt werden. Ein in diesem Skript verwendetes Beispielschema sieht Wiederholungen nach 1 Tag, 3 Tagen, 7 Tagen, 16 Tagen und 35 Tagen vor, wobei sich der Abstand nach jeder erfolgreich erinnerten Wiederholung ungefähr verdoppelt.
+
+Davon zu unterscheiden ist massiertes Lernen, bei dem derselbe Stoff in kurzer Zeit mehrfach hintereinander wiederholt wird, etwa beim klassischen Pauken am Vorabend einer Prüfung. Massiertes Lernen erzeugt kurzfristig oft ein täuschend gutes Gefühl der Vertrautheit, führt aber nachweislich zu einer schlechteren langfristigen Behaltensleistung als verteiltes Lernen mit denselben Gesamtlernzeiten.
+
+Ein drittes zentrales Konzept ist der Abrufeffekt: Das aktive Erinnern an bereits Gelerntes festigt das Gedächtnis stärker als erneutes passives Lesen desselben Materials, selbst wenn der aktive Abruf subjektiv anstrengender wirkt.
+\f
+# Der optimale Wiederholungszeitpunkt
+
+Eine im Skript zitierte Verhaltensstudie mit 212 Teilnehmenden untersuchte, wie der Zeitpunkt einer einzelnen Wiederholung deren langfristige Wirkung beeinflusst. Die Teilnehmenden lernten Wortpaare und wiederholten sie anschließend zu unterschiedlichen, individuell berechneten Zeitpunkten relativ zu ihrem geschätzten persönlichen Vergessenszeitpunkt.
+
+Das zentrale Ergebnis der Studie: Die beste langfristige Behaltensleistung zeigte sich, wenn die Wiederholung etwa 14 Minuten vor dem vollständigen Vergessen des jeweiligen Wortpaares stattfand. Wiederholungen, die deutlich früher erfolgten, brachten kaum zusätzlichen Nutzen, da der Stoff ohnehin noch präsent war; Wiederholungen, die später erfolgten, kamen für einen Teil der Wortpaare bereits zu spät.
+
+Übertragen auf digitale Lernkarteien bedeutet dieses Ergebnis, dass ein Algorithmus umso wirksamer ist, je genauer er den individuellen Vergessenszeitpunkt pro Lernkarte schätzt, statt allen Karten ein starres, gleiches Wiederholungsintervall zuzuweisen.
+\f
+# Vergessensraten ohne Wiederholung
+
+Um die Dringlichkeit früher Wiederholungen zu verdeutlichen, zitiert das Skript Vergessensraten aus einer Kontrollgruppe, die neu gelernte Wortpaare überhaupt nicht wiederholte. Bereits nach 20 Minuten ohne Wiederholung waren im Mittel nur noch 58 Prozent der ursprünglich gelernten Wortpaare korrekt abrufbar.
+
+Nach 24 Stunden ohne jede Wiederholung sank dieser Anteil weiter: In der Kontrollgruppe waren nach 24 Stunden nur noch 33 Prozent des gelernten Stoffes zuverlässig abrufbar. Nach einer Woche ohne Wiederholung lag der Anteil bei lediglich 21 Prozent, wonach sich die Kurve weiter abflachte und auch nach einem weiteren Monat kaum noch zusätzlicher Stoff verloren ging.
+
+Diese Zahlen begründen, warum frühe Wiederholungen in den ersten Tagen nach dem Erstlernen einen überproportional großen Effekt auf das langfristige Behalten haben, verglichen mit ebenso vielen Wiederholungen, die erst Wochen später stattfinden.
+\f
+# Verschachteltes gegenüber geblocktem Üben
+
+Neben dem zeitlichen Abstand zwischen Wiederholungen untersucht die Gedächtnisforschung auch, in welcher Reihenfolge verschiedene Themen innerhalb einer Lerneinheit geübt werden sollten. Beim geblockten Üben wird ein Thema vollständig abgeschlossen, bevor zum nächsten gewechselt wird; beim verschachtelten Üben wechseln sich mehrere Themen innerhalb derselben Übungssitzung immer wieder ab.
+
+Die im Skript referenzierte Untersuchung von Santos verglich beide Vorgehensweisen anhand von Übungsaufgaben zu unterschiedlichen geometrischen Körpern. In unmittelbaren Übungstests nach dem Lernen schnitt die geblockt übende Gruppe zunächst besser ab, in einem verzögerten Test eine Woche später erzielte die verschachtelt übende Gruppe jedoch im Mittel 43 Prozent mehr richtige Lösungen.
+
+Santos erklärt diesen Effekt damit, dass verschachteltes Üben die Lernenden zwingt, vor jeder Aufgabe erst zu entscheiden, welches Verfahren überhaupt passt, statt das passende Verfahren bereits vorab zu kennen, weil alle Aufgaben eines Blocks ohnehin demselben Thema zugeordnet sind.
+\f
+# Anwendung in digitalen Lernwerkzeugen
+
+Digitale Lernkarteisysteme setzen die vorgestellten Prinzipien um, indem sie für jede Karte einen individuellen nächsten Wiederholungszeitpunkt berechnen und die fällig gewordenen Karten dem Lernenden automatisch vorlegen. Die zugrunde liegenden Algorithmen schätzen dafür fortlaufend, wie gut eine Person eine bestimmte Karte aktuell beherrscht, und verlängern das Intervall bei jeder erfolgreichen Wiederholung.
+
+Für ein nachhaltiges Lerntempo empfiehlt das Skript, pro Tag etwa 25 bis 40 fällige Karten zu wiederholen; deutlich mehr führt in der Praxis häufig dazu, dass Lernende die tägliche Wiederholung als Last empfinden und sie irgendwann ganz abbrechen.
+
+Ergänzend rät das Skript, neue Karten nicht isoliert, sondern in kurzen, verschachtelten Sitzungen mit mehreren Themen gleichzeitig einzuführen, um die im vorherigen Abschnitt beschriebenen Vorteile des verschachtelten Übens von Beginn an mitzunehmen.

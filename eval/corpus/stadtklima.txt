@@ -1,0 +1,43 @@
+# Stadtklima und Gründächer in Lindenau
+
+Diese Untersuchung beschreibt den städtischen Wärmeinseleffekt in der Mittelstadt Lindenau (rund 86.000 Einwohner) und prüft, welchen Beitrag begrünte Dächer zur Abkühlung versiegelter Innenstadtbereiche leisten können. Als Wärmeinseleffekt wird die Beobachtung bezeichnet, dass dicht bebaute und stark versiegelte Flächen spürbar wärmer werden als das unbebaute Umland, weil Beton, Asphalt und Dachziegel tagsüber Wärme speichern und nachts nur langsam wieder abgeben.
+
+Versiegelte Flächen wie Parkplätze und Straßen können an sonnigen Sommertagen eine Oberflächentemperatur erreichen, die deutlich über der Lufttemperatur liegt. Begrünung, Beschattung und helle, reflektierende Materialien gelten seit Jahren als die naheliegendsten Gegenmaßnahmen, wurden für Lindenau aber bislang nicht systematisch mit Messdaten unterlegt. Genau diese Lücke soll der vorliegende Bericht schließen, indem er eigene Messreihen aus der Innenstadt mit Werten aus dem ländlichen Umland vergleicht und die Wirkung von Gründächern auf Gebäudeebene gesondert betrachtet.
+\f
+# Methodik der Messreihe
+
+Für die Datenerhebung wurden 14 Messstationen im Stadtgebiet installiert: acht in der dicht bebauten Innenstadt, vier in locker bebauten Wohngebieten und zwei im landwirtschaftlich geprägten Umland als Referenz. Jede Station zeichnete Lufttemperatur, Oberflächentemperatur und relative Luftfeuchte im Zehnminutentakt auf.
+
+Der Messzeitraum erstreckte sich vom 3. Juni bis zum 19. August desselben Jahres, also knapp elf Wochen über den meteorologischen Sommer hinweg. Diese Spanne wurde gewählt, weil Wärmeinseleffekte in Mitteleuropa erfahrungsgemäß vor allem bei stabilen Hochdrucklagen im Juni, Juli und August auftreten. Tage mit Niederschlag über 5 Millimetern wurden aus der Auswertung der Oberflächentemperaturen ausgeschlossen, da nasser Asphalt ein verzerrtes Bild liefert.
+
+Zusätzlich zu den festen Stationen fuhr ein Messfahrzeug an zwölf ausgewählten Abenden eine feste Route durch die Innenstadt, um ein engmaschigeres Bild der nächtlichen Temperaturverteilung zu erhalten. Die Kombination aus festen Stationen und mobiler Messung bildet die Grundlage für die im folgenden Abschnitt beschriebenen Ergebnisse.
+\f
+# Ergebnisse der Messreihe
+
+Im Mittel über den gesamten Messzeitraum lag die nächtliche Lufttemperatur in der Innenstadt um 5,4 Grad über der Lufttemperatur im landwirtschaftlichen Umland. Dieser Wert wird in der Literatur als Intensität der städtischen Wärmeinsel bezeichnet und fiel in Lindenau damit höher aus als ursprünglich erwartet.
+
+Der heißeste Einzeltag der Messreihe war der 11. Juli mit einer Höchsttemperatur von 38,2 Grad Celsius an der Station auf dem Marktplatz. An diesem Tag wurde auf dem Asphalt des angrenzenden Parkplatzes eine Oberflächentemperatur von 54 Grad Celsius gemessen, während die Wiesenfläche am Stadtrand zur gleichen Zeit nur 29 Grad Celsius aufwies.
+
+Die mobilen Abendfahrten zeigten außerdem, dass sich die Innenstadt erst gegen ein Uhr morgens unter 25 Grad abkühlte, während das Umland bereits gegen 22 Uhr diesen Wert unterschritt. Damit bestätigt sich, dass der Wärmeinseleffekt in Lindenau vor allem ein nächtliches Phänomen ist.
+\f
+# Wirkung von Gründächern
+
+Parallel zu den Stadtmessungen wurde ein Testgebäude mit zwei baugleichen Dachflächen ausgestattet: eine blieb als Kiesdach unverändert, die andere wurde mit einem extensiven Gründach mit 8 cm Substrataufbau begrünt. Ein extensives Gründach mit 8 cm Substrat speichert rund 25 Liter Wasser je Quadratmeter, bevor überschüssiges Wasser abläuft, und gibt dieses Wasser anschließend über mehrere Tage verdunstend wieder ab.
+
+An heißen Sommertagen lag die Oberflächentemperatur des begrünten Daches im Mittel 18 Grad niedriger als die des unbegrünten Kiesdaches. Innerhalb des darunterliegenden Dachgeschosses sank die Raumtemperatur an den heißesten Nachmittagen um bis zu 3,1 Grad gegenüber dem Referenzraum unter dem Kiesdach.
+
+Neben der kühlenden Wirkung wurde auch die Entwässerung betrachtet: Das begrünte Dach verzögerte den Abfluss eines kurzen Starkregens so stark, dass die angeschlossene Regenwasserleitung erst nach 40 Minuten überhaupt Wasser führte, während sie beim Kiesdach bereits nach 6 Minuten anschlug.
+\f
+# Kosten und Förderung
+
+Die Installation eines extensiven Gründachs kostete im Rahmen des Testgebäudes rund 45 Euro pro Quadratmeter, einschließlich Substrat, Dränschicht und Bepflanzung, jedoch ohne die ohnehin notwendige Abdichtung des Daches. Hinzu kommen jährliche Pflegekosten von etwa 1,50 Euro pro Quadratmeter für Kontrolle und gelegentliches Jäten.
+
+Die Stadt Lindenau fördert die Begrünung bestehender Dächer seit zwei Jahren über ein eigenes Programm. Die Förderung beträgt 12 Euro pro Quadratmeter begrünter Fläche, gedeckelt auf höchstens 6.000 Euro je Gebäude. Anträge werden über das Bauamt gestellt und müssen vor Beginn der Bauarbeiten eingereicht werden, da eine rückwirkende Förderung ausgeschlossen ist.
+
+Nach Angaben des Bauamts wurden im ersten Förderjahr 37 Anträge bewilligt, im zweiten Jahr bereits 52, was auf ein wachsendes Interesse der Eigentümerinnen und Eigentümer hindeutet.
+\f
+# Empfehlung und Ausblick
+
+Auf Grundlage der Messergebnisse empfiehlt der Bericht, die Förderquote für Gründächer in den kommenden Jahren spürbar zu erhöhen, insbesondere für Gebäude in den am stärksten betroffenen Innenstadtlagen. Als Zielmarke schlägt der Bericht vor, bis zum Jahr 2030 mindestens 22 Prozent der dafür geeigneten Dachflächen in Lindenau zu begrünen.
+
+Ergänzend wird empfohlen, die Förderung künftig mit einer verbindlichen Pflegevereinbarung zu koppeln, damit begrünte Dächer auch nach der Bauphase fachgerecht gepflegt werden und ihre kühlende Wirkung über Jahrzehnte erhalten bleibt. Eine Wiederholung der Messreihe in fünf Jahren soll zeigen, ob sich die Intensität der Wärmeinsel durch die zusätzlichen Gründächer tatsächlich spürbar verringert.

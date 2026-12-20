@@ -1,0 +1,45 @@
+# Aufbewahrung von Geschäftsunterlagen in kleinen Unternehmen
+
+Dieser Leitfaden richtet sich an Inhaberinnen und Inhaber kleiner Unternehmen, die ihre Aufbewahrungspflichten ohne eigene Rechtsabteilung im Griff behalten müssen. Er fasst zusammen, welche Unterlagen wie lange aufzubewahren sind, wer im Unternehmen dafür zuständig ist und wie die Vernichtung abgelaufener Unterlagen ordnungsgemäß dokumentiert wird.
+
+Grundsätzlich unterscheidet das Handels- und Steuerrecht zwei Aufbewahrungsfristen: eine kürzere für empfangene und versendete Geschäftsbriefe und eine deutlich längere für Buchungsbelege, Inventare, Jahresabschlüsse und vergleichbare Unterlagen mit unmittelbarer Bedeutung für die Buchführung. Wie lang die jeweilige Frist im Einzelfall ausfällt, nennen die folgenden Abschnitte für die wichtigsten Unterlagenarten im Beispielunternehmen. Beide Fristen beginnen nicht mit dem Datum des Dokuments, sondern erst mit dem Ende des Kalenderjahres, in dem das jeweilige Schriftstück entstanden oder zuletzt bearbeitet wurde.
+\f
+# Rechnungen und Buchungsbelege
+
+Rechnungen gehören zu den Buchungsbelegen und sind im Beispielunternehmen daher zehn Jahre aufzubewahren, gerechnet ab dem Ende des Kalenderjahres der Rechnungsstellung. Das gilt sowohl für ausgehende Rechnungen an Kundinnen und Kunden als auch für eingehende Rechnungen von Lieferanten, unabhängig davon, ob sie auf Papier oder elektronisch vorliegen.
+
+Werden Rechnungen elektronisch erstellt oder empfangen, müssen sie auch elektronisch archiviert werden; ein bloßer Ausdruck ersetzt die elektronische Aufbewahrung nicht. Die Archivierung muss dabei drei Eigenschaften sicherstellen: Unveränderbarkeit des gespeicherten Dokuments, Nachvollziehbarkeit aller Zugriffe und eine Volltextsuche, mit der sich einzelne Belege innerhalb weniger Minuten wiederfinden lassen.
+
+Im Beispielunternehmen erfolgt die Ablage in einem revisionssicheren Dokumentenarchiv, in das neue Belege spätestens zehn Werktage nach Zugang oder Erstellung eingestellt werden müssen, damit die Buchhaltung mit vollständigen Unterlagen arbeiten kann.
+\f
+# Zuständigkeiten und Übergabefristen
+
+Die Verantwortung für die fristgerechte Aufbewahrung liegt im Beispielunternehmen bei der Leitung der Buchhaltung, in der Praxis also bei Frau Herrmann. Sie führt eine laufend aktualisierte Übersicht, welche Unterlagen wann archiviert wurden und wann die jeweilige Aufbewahrungsfrist endet.
+
+Damit die externe Steuerberatung die Buchführung des Vorjahres rechtzeitig abschließen kann, müssen alle Unterlagen des abgelaufenen Geschäftsjahres bis zum 15. Februar des Folgejahres vollständig an die Steuerberatung übergeben werden. Fehlen zu diesem Termin noch Belege, ist dies von der Buchhaltung aktiv an die Steuerberatung zu melden, statt die Übergabe stillschweigend zu verschieben.
+
+Jede Fachabteilung bleibt daneben für ihre eigenen Unterlagen mitverantwortlich: Der Vertrieb meldet fehlende Auftragsbestätigungen, das Personalwesen fehlende Verträge, damit die zentrale Übersicht der Buchhaltung vollständig bleibt.
+\f
+# Personalunterlagen
+
+Personalunterlagen wie Arbeitsverträge, Abmahnungen und Zeugniskopien werden im Beispielunternehmen drei Jahre nach dem Ende des jeweiligen Arbeitsverhältnisses aufbewahrt, bevor sie zur Vernichtung vorgesehen werden. Diese Frist orientiert sich an der regelmäßigen Verjährung möglicher arbeitsrechtlicher Ansprüche und gilt unabhängig vom Grund des Ausscheidens.
+
+Eine wichtige Ausnahme betrifft Unterlagen zu Arbeitsunfällen: Diese werden fünf Jahre nach dem Unfall aufbewahrt, da Berufsgenossenschaften und Unfallversicherungen auch nach einigen Jahren noch Rückfragen stellen können. Lohn- und Gehaltsunterlagen folgen hingegen den steuerlichen Fristen für Buchungsbelege und damit derselben, deutlich längeren Aufbewahrungsfrist wie Rechnungen.
+
+Bewerbungsunterlagen abgelehnter Bewerberinnen und Bewerber werden, sofern keine Einwilligung zur längeren Speicherung vorliegt, bereits sechs Monate nach Abschluss des Bewerbungsverfahrens gelöscht beziehungsweise vernichtet.
+\f
+# Vernichtung abgelaufener Unterlagen
+
+Unterlagen, deren Aufbewahrungsfrist abgelaufen ist, werden im Beispielunternehmen nicht einfach entsorgt, sondern über einen Aktenvernichter der Sicherheitsstufe P-4 geschreddert, der Papier in Partikel von höchstens 160 Quadratmillimetern zerkleinert. Für Datenträger mit besonders sensiblen Personal- oder Finanzdaten wird stattdessen ein externer Dienstleister mit Sicherheitsstufe P-6 beauftragt.
+
+Jede Vernichtung wird im Vernichtungsregister protokolliert: Datum, Art und grober Inhalt der vernichteten Unterlagen sowie der Name der Person, die die Vernichtung freigegeben hat. Freigeben darf ausschließlich die Leitung der Buchhaltung, nachdem sie anhand der Übersicht geprüft hat, dass die jeweilige Frist tatsächlich abgelaufen ist.
+
+Unterlagen, die Gegenstand eines laufenden Rechtsstreits oder einer angekündigten Betriebsprüfung sind, werden unabhängig vom Ablauf ihrer regulären Frist zurückgehalten, bis der jeweilige Vorgang endgültig abgeschlossen ist.
+\f
+# Digitale Sicherung und GoBD
+
+Für elektronisch geführte Unterlagen gelten zusätzlich die Grundsätze ordnungsmäßiger Buchführung und Aufbewahrung digitaler Unterlagen, kurz GoBD. Sie verlangen unter anderem, dass Buchungen zeitnah erfasst werden und dass die eingesetzte Software jede nachträgliche Änderung protokolliert, statt sie unbemerkt zuzulassen.
+
+Im Beispielunternehmen erfolgt täglich um 22 Uhr eine automatische Sicherung des Dokumentenarchivs auf einen physisch getrennten Server an einem zweiten Standort. Die Sicherungsmedien der letzten 30 Tage werden rollierend aufbewahrt, danach überschrieben, mit Ausnahme der jeweiligen Monatsendsicherung, die zusammen mit den Originalunterlagen bis zum Ablauf von deren Aufbewahrungsfrist erhalten bleibt.
+
+Einmal jährlich, jeweils im Januar, prüft die Buchhaltung stichprobenartig, ob sich zufällig ausgewählte Belege aus den vergangenen fünf Jahren tatsächlich noch vollständig und lesbar aus dem Archiv wiederherstellen lassen.

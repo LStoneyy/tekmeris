@@ -48,3 +48,30 @@ Log. Mit gesetztem `TEKMERIS_TOKEN` wird genau dieser Wert verwendet.
 
 Der Healthcheck fragt `GET /api/health` ab; `docker compose ps` zeigt den
 Status an.
+
+## Eval
+
+`crates/eval` misst, wie zuverlässig eine Antwort tatsächlich die richtige
+Fundstelle zitiert: Zehn Fragen zu drei Beispiel-PDFs (je mit erwarteter
+Quelle und Seite) laufen durch den echten Chat-Pfad, nicht durch eine
+Attrappe. Für jede Frage zählt `citation_ok`, ob mindestens ein verwendetes
+Zitat auf die richtige Quelle und Seite zeigt, und `answer_ok`, ob der
+Antworttext die erwarteten Angaben enthält; beides zusammen ergibt `pass`.
+
+Start:
+
+```sh
+cargo run -p tekmeris-eval -- generate
+cargo run -p tekmeris-eval -- run --base-url http://100.87.111.55:8012/v1 --model qwen3-4b-a35b
+```
+
+`generate` rendert die Texte aus `eval/corpus/` nach `eval/pdfs/`. `run`
+baut einen frischen Datenordner auf (per `--data-dir` auch dauerhaft),
+legt Provider, Modell und Projekt an, lädt die drei PDFs hoch und schickt
+die zehn Fragen einzeln durch einen eigenen Chat. Beim ersten Lauf lädt der
+Server dabei die Embedding- und Reranker-Modelle in den Datenordner
+herunter, was einige Minuten dauern kann; `run` wartet darauf, bevor es die
+erste Frage schickt. Am Ende steht eine Tabelle sowie „N von 10 bestanden“;
+der Exit-Code ist 0, wenn mindestens `--min-pass` (Standard 8) Fragen
+bestanden haben, sonst 1. Mit `--json <Pfad>` schreibt `run` den vollen
+Bericht zusätzlich als Datei.

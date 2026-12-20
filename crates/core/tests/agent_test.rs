@@ -345,6 +345,77 @@ async fn disallowed_tool_is_reported_and_turn_still_completes() {
 }
 
 #[tokio::test]
+async fn disallowed_tool_then_empty_answer_is_retried_without_tools() {
+    let app = build(None).await;
+    let project_id = create_project(&app, "learn").await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some("call-1".into()),
+            name: Some("web_search".into()),
+            arguments_delta: r#"{"query": "x"}"#.into(),
+        }),
+        done(10),
+    ]);
+    // The model answers with nothing after its tool call was rejected.
+    app.mock.push_stream(vec![done(10)]);
+    // The retry call (no tools offered) finally produces an answer.
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Doch, hier ist die Antwort.".into(),
+        )),
+        done(10),
+    ]);
+
+    let deps = base_deps(&app, &project_id, Mode::Learn, "Frage");
+    let (outcome, _events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    assert_eq!(outcome.status, TurnStatus::Completed);
+    assert_eq!(outcome.content, "Doch, hier ist die Antwort.");
+
+    let requests = app.mock.received_stream_requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[2].tools.is_none());
+    let has_retry_instruction = requests[2]
+        .messages
+        .iter()
+        .any(|m| m.content.contains("Rufe kein Werkzeug auf."));
+    assert!(has_retry_instruction);
+}
+
+#[tokio::test]
+async fn empty_answer_twice_fails_the_turn() {
+    let app = build(None).await;
+    let project_id = create_project(&app, "learn").await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some("call-1".into()),
+            name: Some("web_search".into()),
+            arguments_delta: r#"{"query": "x"}"#.into(),
+        }),
+        done(10),
+    ]);
+    // The model answers with nothing, and the retry is empty too.
+    app.mock.push_stream(vec![done(10)]);
+    app.mock.push_stream(vec![done(10)]);
+
+    let deps = base_deps(&app, &project_id, Mode::Learn, "Frage");
+    let (outcome, _events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    assert_eq!(
+        outcome.status,
+        TurnStatus::Failed("Das Modell hat keine Antwort geliefert.".to_string())
+    );
+    assert_eq!(outcome.content, "");
+
+    let requests = app.mock.received_stream_requests();
+    assert_eq!(requests.len(), 3);
+}
+
+#[tokio::test]
 async fn step_limit_forces_a_final_call_without_tools() {
     let app = build(None).await;
     let project_id = create_project(&app, "general").await;

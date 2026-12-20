@@ -322,6 +322,51 @@ async fn run_one_tool(
     }
 }
 
+/// Makes one extra model call with no tools offered, after a turn would
+/// otherwise end with an empty final answer (e.g. the model spent its
+/// last step on a disallowed or unknown tool and then produced nothing).
+/// Returns the collected text, empty if the retry fails or is empty too.
+async fn retry_without_tools(
+    provider: &Arc<dyn LlmProvider>,
+    model_name: &str,
+    messages: &[ChatMessage],
+    events: &mpsc::Sender<AgentEvent>,
+) -> String {
+    let mut retry_messages = messages.to_vec();
+    retry_messages.push(ChatMessage::new(
+        Role::System,
+        "Antworte jetzt direkt auf die letzte Frage. Rufe kein Werkzeug auf.",
+    ));
+
+    let request = ChatRequest {
+        model: model_name.to_string(),
+        messages: retry_messages,
+        tools: None,
+        ..Default::default()
+    };
+
+    let mut text = String::new();
+    let mut stream = match provider.chat_stream(request).await {
+        Ok(stream) => stream,
+        Err(_) => return text,
+    };
+    while let Some(next) = stream.next().await {
+        match next {
+            Ok(StreamEvent::ContentDelta(delta)) => {
+                text.push_str(&delta);
+                let _ = events.send(AgentEvent::Delta { text: delta }).await;
+            }
+            Ok(StreamEvent::ReasoningDelta(delta)) => {
+                let _ = events.send(AgentEvent::Reasoning { text: delta }).await;
+            }
+            Ok(StreamEvent::Done { .. }) => {}
+            Ok(StreamEvent::ToolCallDelta { .. }) => {}
+            Err(_) => break,
+        }
+    }
+    text
+}
+
 fn is_invalid_arguments(record: &ToolRunRecord) -> bool {
     record.status == "error" && record.content.contains("ungültige Argumente")
 }
@@ -652,8 +697,13 @@ pub async fn run_turn(
         }
 
         final_text = step_text;
+        if !over_limit && final_text.trim().is_empty() {
+            final_text = retry_without_tools(&provider, &model_name, &messages, &events).await;
+        }
         status = if over_limit && final_text.trim().is_empty() {
             TurnStatus::StepLimit
+        } else if final_text.trim().is_empty() {
+            TurnStatus::Failed("Das Modell hat keine Antwort geliefert.".to_string())
         } else {
             TurnStatus::Completed
         };
