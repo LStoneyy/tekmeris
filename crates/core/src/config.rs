@@ -9,6 +9,11 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub bind: SocketAddr,
     pub token: Option<String>,
+    /// Origins allowed to make cross-origin requests (e.g. the Tauri
+    /// webview origin, which differs from `127.0.0.1:<port>`). Empty by
+    /// default, which means no CORS layer is added and behaviour is
+    /// unchanged from before CORS support existed.
+    pub cors_origins: Vec<String>,
 }
 
 impl Config {
@@ -35,6 +40,7 @@ mod tests {
             data_dir: PathBuf::from("/tmp/tekmeris-data"),
             bind: "127.0.0.1:8080".parse().unwrap(),
             token: None,
+            cors_origins: Vec::new(),
         };
         assert_eq!(
             cfg.db_path(),

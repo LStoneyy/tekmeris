@@ -9,11 +9,35 @@ mod settings;
 mod static_files;
 mod util;
 
+use axum::http::{header, Method};
 use axum::middleware;
 use axum::routing::{get, post, put};
 use axum::Router;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::state::AppState;
+
+/// Builds the CORS layer for `origins`. Only exactly these origins are
+/// allowed, no credentials are sent, and `OPTIONS` preflights are answered
+/// by this layer itself before anything else (notably the auth
+/// middleware) ever sees the request.
+fn cors_layer(origins: &[String]) -> CorsLayer {
+    let allowed: Vec<_> = origins
+        .iter()
+        .filter_map(|origin| origin.parse().ok())
+        .collect();
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(allowed))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
 
 /// Builds the full application router (health, auth, and every protected
 /// resource route) plus the SPA fallback for non-API paths.
@@ -70,8 +94,16 @@ pub fn router(state: AppState) -> Router {
 
     let api = Router::new().merge(public).merge(protected);
 
-    Router::new()
+    let cors_origins = state.cors_origins.clone();
+
+    let app = Router::new()
         .nest("/api", api)
         .fallback(static_files::fallback)
-        .with_state(state)
+        .with_state(state);
+
+    if cors_origins.is_empty() {
+        app
+    } else {
+        app.layer(cors_layer(&cors_origins))
+    }
 }

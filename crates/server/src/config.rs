@@ -50,11 +50,26 @@ pub fn load_config(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Confi
 
     let token = env("TEKMERIS_TOKEN").or(file_config.token);
 
+    let cors_origins = env("TEKMERIS_CORS_ORIGINS")
+        .map(|raw| parse_cors_origins(&raw))
+        .unwrap_or_default();
+
     Ok(Config {
         data_dir,
         bind,
         token,
+        cors_origins,
     })
+}
+
+/// Parses a comma-separated list of origins, trimming whitespace and
+/// dropping empty entries (e.g. from a trailing comma).
+fn parse_cors_origins(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 #[cfg(test)]
@@ -139,5 +154,28 @@ mod tests {
         let data_dir = tmp.path().to_string_lossy().to_string();
         let cfg = load_config(env_map(&[("TEKMERIS_DATA_DIR", &data_dir)])).unwrap();
         assert_eq!(cfg.token, None);
+    }
+
+    #[test]
+    fn cors_origins_default_to_empty() {
+        let cfg = load_config(env_map(&[])).unwrap();
+        assert!(cfg.cors_origins.is_empty());
+    }
+
+    #[test]
+    fn cors_origins_are_parsed_from_a_comma_separated_env_var() {
+        let cfg = load_config(env_map(&[(
+            "TEKMERIS_CORS_ORIGINS",
+            "tauri://localhost, http://tauri.localhost,http://localhost:5173",
+        )]))
+        .unwrap();
+        assert_eq!(
+            cfg.cors_origins,
+            vec![
+                "tauri://localhost".to_string(),
+                "http://tauri.localhost".to_string(),
+                "http://localhost:5173".to_string(),
+            ]
+        );
     }
 }

@@ -16,6 +16,9 @@ pub struct AppState {
     pub token: Option<String>,
     pub provider_factory: ProviderFactory,
     pub http_client: reqwest::Client,
+    /// Origins the router should answer CORS preflights for. Empty means
+    /// no CORS layer is added at all.
+    pub cors_origins: Vec<String>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

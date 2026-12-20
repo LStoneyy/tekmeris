@@ -11,7 +11,9 @@ web/build
 web/.svelte-kit
 
 # tauri
+app/node_modules
 app/src-tauri/target
+app/src-tauri/gen
 
 # editors / OS
 .DS_Store

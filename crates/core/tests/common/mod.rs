@@ -17,12 +17,19 @@ pub struct TestApp {
     _tmp: tempfile::TempDir,
 }
 
+#[allow(dead_code)]
 pub async fn build(token: Option<&str>) -> TestApp {
+    build_with_cors(token, &[]).await
+}
+
+#[allow(dead_code)]
+pub async fn build_with_cors(token: Option<&str>, cors_origins: &[&str]) -> TestApp {
     let tmp = tempfile::tempdir().expect("create temp data dir");
     let config = Config {
         data_dir: tmp.path().to_path_buf(),
         bind: "127.0.0.1:0".parse().unwrap(),
         token: token.map(|s| s.to_string()),
+        cors_origins: cors_origins.iter().map(|s| s.to_string()).collect(),
     };
     let pool = db::init_pool(&config).await.expect("init pool");
 
@@ -36,6 +43,7 @@ pub async fn build(token: Option<&str>) -> TestApp {
         token: config.token.clone(),
         provider_factory,
         http_client: reqwest::Client::new(),
+        cors_origins: config.cors_origins.clone(),
     };
     let router = api::router(state.clone());
 

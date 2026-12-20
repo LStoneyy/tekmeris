@@ -17,6 +17,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         token: config.token.clone(),
         provider_factory,
         http_client,
+        cors_origins: config.cors_origins.clone(),
     })
 }
 
