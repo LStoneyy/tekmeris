@@ -6,8 +6,18 @@ use crate::db::settings;
 use crate::error::ApiResult;
 use crate::state::AppState;
 
+/// Keys ending in `_api_key` carry a secret (e.g. `search.brave_api_key`):
+/// their value is never sent back to the client, only whether one is
+/// set, via this placeholder.
+const SECRET_PLACEHOLDER: &str = "***";
+
 pub async fn get_all(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let all = settings::get_all(&state.pool).await?;
+    let mut all = settings::get_all(&state.pool).await?;
+    for (key, value) in all.iter_mut() {
+        if key.ends_with("_api_key") && !value.is_null() {
+            *value = Value::String(SECRET_PLACEHOLDER.to_string());
+        }
+    }
     Ok(Json(serde_json::to_value(all).unwrap()))
 }
 
@@ -16,6 +26,60 @@ pub async fn put(
     Path(key): Path<String>,
     Json(value): Json<Value>,
 ) -> ApiResult<Json<Value>> {
+    // The client only ever sees the masked placeholder for a secret key,
+    // so if it sends that straight back (e.g. a settings form that
+    // round-trips the value it was shown) this must not overwrite the
+    // real stored key with the literal placeholder.
+    if key.ends_with("_api_key") && value.as_str() == Some(SECRET_PLACEHOLDER) {
+        return Ok(Json(value));
+    }
     settings::set(&state.pool, &key, &value).await?;
     Ok(Json(value))
+}
+
+#[derive(serde::Serialize)]
+pub struct SearchTestResponse {
+    pub ok: bool,
+    pub provider: Option<&'static str>,
+    pub result_count: usize,
+    pub error: Option<String>,
+}
+
+/// `POST /api/settings/search/test`: runs a fixed query against whatever
+/// backend `search.*` currently configures, so the settings UI can show
+/// whether it actually works without the caller picking a real query.
+pub async fn test_search(State(state): State<AppState>) -> ApiResult<Json<SearchTestResponse>> {
+    let provider = match &state.search_override {
+        Some(p) => Ok(p.clone()),
+        None => crate::web::resolve_search_provider(&state.pool, state.http_client.clone())
+            .await
+            .map_err(|e| e.to_string()),
+    };
+
+    let provider = match provider {
+        Ok(p) => p,
+        Err(err) => {
+            return Ok(Json(SearchTestResponse {
+                ok: false,
+                provider: None,
+                result_count: 0,
+                error: Some(err),
+            }))
+        }
+    };
+
+    match provider.search("test", 3).await {
+        Ok(results) => Ok(Json(SearchTestResponse {
+            ok: true,
+            provider: Some(provider.name()),
+            result_count: results.len(),
+            error: None,
+        })),
+        Err(err) => Ok(Json(SearchTestResponse {
+            ok: false,
+            provider: Some(provider.name()),
+            result_count: 0,
+            error: Some(err.to_string()),
+        })),
+    }
 }

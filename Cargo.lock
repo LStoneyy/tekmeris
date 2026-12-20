@@ -1490,6 +1490,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ego-tree"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7bd50d24b1b75aa817bb0339cb9f2e0e664bdfab1e160a69a0fda9145b77fab2"
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2013,6 +2019,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "getopts"
+version = "0.2.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfe4fbac503b8d1f88e6676011885f34b7174f46e59956bba534ba83abded4df"
+dependencies = [
+ "unicode-width",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2328,6 +2343,16 @@ name = "hmac-sha256"
 version = "1.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85cee263a262c89b17538eb1e14bda909041bd04697952806b2e5511afa42fc6"
+
+[[package]]
+name = "htmd"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "501a40656eea1339ac031895b1a4b4d4bf89c9411228a3dafe01e3db68c0e593"
+dependencies = [
+ "ego-tree",
+ "html5ever",
+]
 
 [[package]]
 name = "html5ever"
@@ -4622,6 +4647,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -4866,6 +4892,20 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "scraper"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6844b5f49a5579f12ba4f89d9f7eec6d71889e4aa0bc7181821040ce66f08fff"
+dependencies = [
+ "cssparser",
+ "ego-tree",
+ "getopts",
+ "html5ever",
+ "precomputed-hash",
+ "selectors",
+]
 
 [[package]]
 name = "security-framework"
@@ -5894,10 +5934,13 @@ dependencies = [
  "axum",
  "bytes",
  "chrono",
+ "ego-tree",
+ "encoding_rs",
  "fastembed",
  "futures",
  "futures-util",
  "hex",
+ "htmd",
  "http-body-util",
  "libsqlite3-sys",
  "pdf-extract",
@@ -5905,6 +5948,7 @@ dependencies = [
  "rand 0.10.5",
  "reqwest 0.13.5",
  "rust-embed",
+ "scraper",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5916,6 +5960,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "url",
  "urlencoding",
  "uuid",
  "wiremock",

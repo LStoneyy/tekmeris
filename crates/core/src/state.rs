@@ -7,6 +7,7 @@ use crate::db::providers::ProviderRecord;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
 use crate::retrieval::{Embedder, Reranker};
 use crate::sources::{ChunkIndexer, DocumentIngestor};
+use crate::web::SearchProvider;
 
 /// Builds an `Arc<dyn LlmProvider>` for a stored provider row. Kept
 /// pluggable so API/integration tests can inject a `MockProvider`
@@ -36,6 +37,10 @@ pub struct AppState {
     /// Reorders hybrid search candidates by relevance. `None` means the
     /// reciprocal-rank-fusion order is kept as is.
     pub reranker: Option<Arc<dyn Reranker>>,
+    /// Test-only override for the web search backend, used instead of
+    /// looking `search.backend` up in the `settings` table. `None`
+    /// outside tests.
+    pub search_override: Option<Arc<dyn SearchProvider>>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

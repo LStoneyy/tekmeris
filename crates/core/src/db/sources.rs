@@ -137,6 +137,33 @@ pub async fn set_status(
     Ok(())
 }
 
+/// Finds a `web` source in `project_id` whose stored `url` matches
+/// exactly (callers are expected to normalise before comparing), so a
+/// re-save of the same page updates it instead of creating a duplicate.
+pub async fn find_web_source_by_url(
+    pool: &SqlitePool,
+    project_id: &str,
+    url: &str,
+) -> DbResult<Option<SourceRecord>> {
+    let row = sqlx::query(
+        "SELECT * FROM sources WHERE project_id = ?1 AND kind = 'web' AND url = ?2 LIMIT 1",
+    )
+    .bind(project_id)
+    .bind(url)
+    .fetch_optional(pool)
+    .await?;
+    row.map(from_row).transpose().map_err(DbError::from)
+}
+
+pub async fn set_fetched_at(pool: &SqlitePool, id: &str, fetched_at: &str) -> DbResult<()> {
+    sqlx::query("UPDATE sources SET fetched_at = ?1 WHERE id = ?2")
+        .bind(fetched_at)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn set_file_path(pool: &SqlitePool, id: &str, file_path: &str) -> DbResult<()> {
     sqlx::query("UPDATE sources SET file_path = ?1 WHERE id = ?2")
         .bind(file_path)

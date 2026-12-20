@@ -45,7 +45,10 @@ pub struct SourceResponse {
     pub chunk_count: i64,
 }
 
-async fn to_response(pool: &SqlitePool, record: SourceRecord) -> ApiResult<SourceResponse> {
+pub(crate) async fn to_response(
+    pool: &SqlitePool,
+    record: SourceRecord,
+) -> ApiResult<SourceResponse> {
     let chunk_count = sources::chunk_count(pool, &record.id).await?;
     Ok(SourceResponse {
         authors: record.authors.and_then(|a| serde_json::from_str(&a).ok()),

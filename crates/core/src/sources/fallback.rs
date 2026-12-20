@@ -117,7 +117,7 @@ fn extract_markdown(file: &Path) -> Result<ExtractedDocument, IngestError> {
     })
 }
 
-fn markdown_blocks(text: &str) -> Vec<Block> {
+pub(crate) fn markdown_blocks(text: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut paragraph_lines: Vec<&str> = Vec::new();
     let mut in_code_fence = false;

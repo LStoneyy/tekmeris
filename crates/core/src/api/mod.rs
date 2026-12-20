@@ -10,6 +10,7 @@ mod settings;
 mod sources;
 mod static_files;
 mod util;
+mod web;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, Method};
@@ -58,6 +59,7 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/settings", get(settings::get_all))
         .route("/settings/{key}", put(settings::put))
+        .route("/settings/search/test", post(settings::test_search))
         .route("/providers", get(providers::list).post(providers::create))
         .route(
             "/providers/{id}",
@@ -107,6 +109,8 @@ pub fn router(state: AppState) -> Router {
                 .delete(sources::delete),
         )
         .route("/sources/{id}/reingest", post(sources::reingest))
+        .route("/projects/{id}/web-search", post(web::web_search))
+        .route("/projects/{id}/sources/web", post(web::create_web_source))
         .route("/sources/{id}/chunks", get(sources::list_chunks))
         .route("/sources/{id}/file", get(sources::file))
         .route("/chunks/{id}", get(sources::get_chunk))

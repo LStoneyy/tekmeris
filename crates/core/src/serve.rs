@@ -105,6 +105,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         files_dir: config.files_dir(),
         embedder,
         reranker,
+        search_override: None,
     })
 }
 

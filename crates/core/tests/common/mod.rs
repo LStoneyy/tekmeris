@@ -84,6 +84,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         files_dir: config.files_dir(),
         embedder,
         reranker,
+        search_override: None,
     };
     let router = api::router(state.clone());
 
