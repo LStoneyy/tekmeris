@@ -26,7 +26,9 @@ impl Default for HttpTimeouts {
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(10),
-            idle: Duration::from_secs(120),
+            // A non-streamed answer sends nothing at all until it is
+            // complete, so the idle limit must not undercut CHAT_TIMEOUT.
+            idle: CHAT_TIMEOUT,
         }
     }
 }
