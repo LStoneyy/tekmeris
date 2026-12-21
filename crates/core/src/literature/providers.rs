@@ -378,8 +378,12 @@ struct CrossrefAuthor {
 
 #[derive(Debug, Deserialize, Default)]
 struct CrossrefDateParts {
+    // Crossref can send `"date-parts": [[null]]` for an item with no
+    // known date at all, rather than omitting the field; `Option<i32>`
+    // tolerates that instead of failing the whole response's
+    // deserialization.
     #[serde(rename = "date-parts", default)]
-    date_parts: Vec<Vec<i32>>,
+    date_parts: Vec<Vec<Option<i32>>>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -394,9 +398,14 @@ fn crossref_year(item: &CrossrefItem) -> Option<i32> {
     item.published
         .as_ref()
         .or(item.issued.as_ref())
-        .and_then(|d| d.date_parts.first())
-        .and_then(|parts| parts.first())
-        .copied()
+        .and_then(|d| {
+            // The first non-null first element across all `date-parts`
+            // entries; usually there's only one, but this tolerates
+            // `[[null]]` with a usable fallback date in a later entry.
+            d.date_parts
+                .iter()
+                .find_map(|parts| parts.first().copied().flatten())
+        })
 }
 
 fn crossref_kind(raw: Option<&str>) -> LitKind {
@@ -747,6 +756,25 @@ mod tests {
         assert_eq!(rec.authors[0].family.as_deref(), Some("Smith"));
         assert_eq!(rec.abstract_text.as_deref(), Some("Climate is complex."));
         assert_eq!(rec.oa_pdf_url.as_deref(), Some("https://example.org/x.pdf"));
+    }
+
+    /// Crossref sometimes sends `"date-parts": [[null]]` (an item with no
+    /// known publication date at all) instead of omitting the field;
+    /// deserializing `date-parts` as `i32` rejects that outright with
+    /// `invalid type: null, expected i32` and aborts the whole response.
+    #[test]
+    fn crossref_item_with_a_null_date_part_still_parses_with_no_year() {
+        let json = r#"{
+            "DOI": "10.1/null-date",
+            "title": ["Unbekanntes Datum"],
+            "author": [{"family": "Smith", "given": "Alice"}],
+            "issued": {"date-parts": [[null]]},
+            "type": "journal-article"
+        }"#;
+        let item: CrossrefItem = serde_json::from_str(json).unwrap();
+        let rec: LitRecord = item.into();
+        assert_eq!(rec.title, "Unbekanntes Datum");
+        assert_eq!(rec.year, None);
     }
 
     #[test]

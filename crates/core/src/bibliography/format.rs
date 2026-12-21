@@ -235,4 +235,50 @@ mod tests {
         let entries = format_bibliography(&[], "apa", "de-DE").unwrap();
         assert!(entries.is_empty());
     }
+
+    /// Regression test for a real-world record whose `LitKind` came back
+    /// as `Other` (an unrecognised provider "type"): before the
+    /// `BibKind::Other` → `misc` mapping in `bibtex::entry_to_bibtex` was
+    /// changed to `article`, hayagriva's APA style both dropped the
+    /// known venue and left a stray comma after the year, e.g.
+    /// `Schmidt, A., & Weber, J. (2020,). Das Klima der Stadt.`.
+    #[test]
+    fn other_kind_with_a_known_venue_gets_a_clean_year_and_keeps_the_venue() {
+        let mut source = article_with_two_authors();
+        source.kind = BibKind::Other;
+        source.volume = None;
+        source.issue = None;
+        source.pages = None;
+        let entries = format_bibliography(&[source], "apa", "de-DE").unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert!(entry.text.contains("(2020)."), "text was: {}", entry.text);
+        assert!(
+            !entry.text.contains("(2020,)"),
+            "stray comma after year: {}",
+            entry.text
+        );
+        assert!(
+            entry.html.contains("<i>Zeitschrift für Geographie</i>"),
+            "html was: {}",
+            entry.html
+        );
+    }
+
+    #[test]
+    fn other_kind_without_a_venue_still_gets_a_clean_year() {
+        let mut source = article_with_two_authors();
+        source.kind = BibKind::Other;
+        source.venue = None;
+        source.volume = None;
+        source.issue = None;
+        source.pages = None;
+        let entries = format_bibliography(&[source], "apa", "de-DE").unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(
+            entries[0].text.contains("(2020)."),
+            "text was: {}",
+            entries[0].text
+        );
+    }
 }

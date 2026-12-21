@@ -6,14 +6,22 @@ use super::entries::{BibKind, BibSource};
 
 /// One BibLaTeX record for `source`, including the trailing blank line.
 pub fn entry_to_bibtex(source: &BibSource) -> String {
+    // `BibKind::Other` is used whenever the source's own kind or a
+    // provider's "type" field couldn't be mapped to anything more
+    // specific; most such records are still ordinary articles with a
+    // year, authors and (often) a venue. BibLaTeX's generic `misc` type
+    // doesn't declare a `journal` field, so hayagriva silently drops it
+    // -- and separately, its bundled APA style renders `misc`'s date
+    // with a stray trailing comma, e.g. "(2020,)." instead of "(2020).".
+    // `article` is the closest well-supported type and renders cleanly
+    // whether or not a venue is present, so it's used for `Other` too.
     let entry_type = match source.kind {
-        BibKind::Article | BibKind::Preprint => "article",
+        BibKind::Article | BibKind::Preprint | BibKind::Other => "article",
         BibKind::Book => "book",
         BibKind::Chapter => "incollection",
         BibKind::Thesis => "phdthesis",
         BibKind::Report => "techreport",
         BibKind::Web => "online",
-        BibKind::Other => "misc",
     };
 
     let mut fields: Vec<(&str, String)> = Vec::new();

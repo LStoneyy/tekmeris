@@ -33,6 +33,7 @@ use crate::harness::verify::{self, ModelChecker, VerifyInput};
 use crate::literature::{self, normalize_doi, normalize_title, LitRecord};
 use crate::llm::probe::ModelCapabilities;
 use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role, StreamEvent};
+use crate::retrieval::reference_list::looks_like_reference_list;
 use crate::retrieval::search::{hybrid_search, SearchParams};
 use crate::sources::chunking::ChunkDraft;
 use crate::state::AppState;
@@ -555,24 +556,108 @@ async fn wait_for_source(
 
 // --- step 6: write (quote verification) -------------------------------
 
-fn normalize_quote_ws(s: &str) -> String {
-    let dehyphenated = s.replace("-\r\n", "").replace("-\n", "");
-    dehyphenated
-        .split_whitespace()
+/// Below this many normalised characters a quote is left untouched
+/// rather than checked: too short to verify meaningfully (a few words
+/// commonly occur by coincidence), and too short for a model to have
+/// bothered to fabricate convincingly.
+const MIN_VERIFIABLE_QUOTE_CHARS: usize = 12;
+
+/// Normalises both sides of a quote comparison: Unicode ligatures,
+/// every quote/apostrophe variant and every dash variant collapsed to
+/// one form each, soft hyphens removed, hyphenation across a line break
+/// joined, whitespace collapsed, case folded. Two strings that are
+/// "the same quote" modulo PDF-extraction artefacts and the model's own
+/// formatting end up identical after this.
+fn normalize_for_match(s: &str) -> String {
+    let s = s
+        .replace('ﬁ', "fi")
+        .replace('ﬂ', "fl")
+        .replace('ﬀ', "ff")
+        .replace('ﬃ', "ffi")
+        .replace('ﬄ', "ffl");
+    let s = s.replace('\u{00AD}', ""); // soft hyphen
+    let s = s.replace("-\r\n", "").replace("-\n", ""); // hyphenation at line break
+    let s: String =
+        s.chars()
+            .map(|c| match c {
+                '–' | '—' | '−' | '‐' | '‑' | '‒' | '―' => '-',
+                '„' | '“' | '”' | '‚' | '‘' | '’' | '‹' | '›' | '«' | '»' | '`' | '´' | '"'
+                | '\'' => '\'',
+                other => other,
+            })
+            .collect();
+    s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+        .to_lowercase()
 }
 
-fn quote_occurs_in(haystack: &str, needle: &str) -> bool {
-    let n = normalize_quote_ws(needle);
-    !n.is_empty() && normalize_quote_ws(haystack).contains(&n)
+/// Strips a leading/trailing `…` or `...` and then any trailing
+/// punctuation from a raw quote, so a model's own ellipsis or sentence-
+/// final punctuation around a verbatim excerpt doesn't itself cause a
+/// false mismatch.
+fn strip_ellipsis_and_trailing_punct(raw: &str) -> String {
+    let mut s = raw.trim();
+    loop {
+        if let Some(rest) = s.strip_prefix('…') {
+            s = rest.trim_start();
+        } else if let Some(rest) = s.strip_prefix("...") {
+            s = rest.trim_start();
+        } else {
+            break;
+        }
+    }
+    loop {
+        if let Some(rest) = s.strip_suffix('…') {
+            s = rest.trim_end();
+        } else if let Some(rest) = s.strip_suffix("...") {
+            s = rest.trim_end();
+        } else if s
+            .chars()
+            .last()
+            .is_some_and(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
+        {
+            s = &s[..s.len() - s.chars().last().unwrap().len_utf8()];
+            s = s.trim_end();
+        } else {
+            break;
+        }
+    }
+    s.to_string()
 }
 
-/// Checks every quoted span (`„…“` or `"…"`) of at least four words
-/// within one sentence against the texts of the chunks cited in that
-/// same sentence. A quote that doesn't occur anywhere in them loses its
-/// quotation marks and gets `[sinngemäß]` appended instead, and is
-/// counted.
+/// Splits a (already ellipsis/punctuation-trimmed) quote on any inner
+/// `…`/`...` into the segments a model would have left when eliding the
+/// middle of a verbatim passage.
+fn split_inner_segments(s: &str) -> Vec<String> {
+    s.split('…')
+        .flat_map(|part| part.split("..."))
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// Whether `stripped_quote` (already ellipsis/punctuation-trimmed) is
+/// verbatim in one of `chunk_texts`: every inner-ellipsis segment of at
+/// least [`MIN_VERIFIABLE_QUOTE_CHARS`] normalised characters must occur
+/// in the same chunk text; shorter segments (e.g. one word left over
+/// after a split) are not required to.
+fn quote_is_verified(stripped_quote: &str, chunk_texts: &[&str]) -> bool {
+    let normalized_chunks: Vec<String> =
+        chunk_texts.iter().map(|t| normalize_for_match(t)).collect();
+    split_inner_segments(stripped_quote).iter().all(|segment| {
+        let normalized = normalize_for_match(segment);
+        normalized.chars().count() < MIN_VERIFIABLE_QUOTE_CHARS
+            || normalized_chunks.iter().any(|t| t.contains(&normalized))
+    })
+}
+
+/// Checks every quoted span (`„…“` or `"…"`) within one sentence against
+/// the texts of the chunks cited in that same sentence. A quote that
+/// doesn't occur (verbatim, after normalisation) in any of them loses
+/// its quotation marks and gets `[sinngemäß]` appended instead, and is
+/// counted. Quotes under [`MIN_VERIFIABLE_QUOTE_CHARS`] characters once
+/// stripped and normalised are left untouched - too short to verify.
 fn check_quotes_in_sentence(sentence: &str, chunk_texts: &[&str]) -> (String, usize) {
     let chars: Vec<char> = sentence.chars().collect();
     let mut out = String::new();
@@ -596,18 +681,13 @@ fn check_quotes_in_sentence(sentence: &str, chunk_texts: &[&str]) -> (String, us
         match found_close {
             Some(end) => {
                 let quote: String = chars[rest_start..end].iter().collect();
-                let word_count = quote.split_whitespace().count();
-                if word_count >= 4 {
-                    let ok = chunk_texts.iter().any(|t| quote_occurs_in(t, &quote));
-                    if ok {
-                        out.push(open);
-                        out.push_str(&quote);
-                        out.push(close);
-                    } else {
-                        out.push_str(&quote);
-                        out.push_str(" [sinngemäß]");
-                        unverified += 1;
-                    }
+                let stripped = strip_ellipsis_and_trailing_punct(&quote);
+                let verifiable =
+                    normalize_for_match(&stripped).chars().count() >= MIN_VERIFIABLE_QUOTE_CHARS;
+                if verifiable && !quote_is_verified(&stripped, chunk_texts) {
+                    out.push_str(&quote);
+                    out.push_str(" [sinngemäß]");
+                    unverified += 1;
                 } else {
                     out.push(open);
                     out.push_str(&quote);
@@ -934,7 +1014,10 @@ pub async fn run(
             break 'retrieve;
         }
         let mut params = SearchParams::new(project.id.clone(), q.clone());
-        params.limit = 8;
+        // Larger than the 8 passages actually wanted per query: reference
+        // list chunks are dropped below, so the limit needs headroom to
+        // still end up with enough real passages.
+        params.limit = 20;
         params.source_ids = Some(source_ids.clone());
         params.use_reranker = state.reranker.is_some();
         let hits = hybrid_search(
@@ -950,6 +1033,9 @@ pub async fn run(
                 break 'retrieve;
             }
             if !seen_chunks.insert(hit.chunk.id.clone()) {
+                continue;
+            }
+            if looks_like_reference_list(&hit.chunk.text) {
                 continue;
             }
             let count = per_source_count.entry(hit.source.id.clone()).or_insert(0);
@@ -1287,6 +1373,106 @@ mod tests {
         let text = "Es zeigt sich: „Die Stadt wird im Sommer deutlich wärmer“ [S1].";
         let (_, unverified) = verify_quotes(text, &entries, &chunks);
         assert_eq!(unverified, 0);
+    }
+
+    #[test]
+    fn ligatures_quote_chars_and_dash_variants_still_count_as_a_match() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        // PDF-extracted "ﬁ" ligature, curly apostrophe, en-dash - all of
+        // which a model's own plain-text quote would normally spell out.
+        chunks.insert(
+            "c1".to_string(),
+            "Man kann es ﬁnden – es ist die Stadt’s größtes Problem.".to_string(),
+        );
+
+        let text = "Dazu heißt es: „Man kann es finden - es ist die Stadt's größtes Problem“ [S1].";
+        let (_, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0);
+    }
+
+    #[test]
+    fn case_differences_still_count_as_a_match() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "DIE STADT WIRD IM SOMMER DEUTLICH WÄRMER ALS DAS UMLAND.".to_string(),
+        );
+        let text = "Es zeigt sich: „die Stadt wird im Sommer deutlich wärmer“ [S1].";
+        let (_, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0);
+    }
+
+    #[test]
+    fn soft_hyphen_is_ignored_for_matching() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Die Stadt wird im Som\u{00AD}mer deutlich wärmer als das Umland.".to_string(),
+        );
+        let text = "Es zeigt sich: „Die Stadt wird im Sommer deutlich wärmer“ [S1].";
+        let (_, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0);
+    }
+
+    #[test]
+    fn leading_and_trailing_ellipsis_and_trailing_punctuation_are_stripped_before_matching() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Die Stadt wird im Sommer deutlich wärmer als das Umland.".to_string(),
+        );
+        let text = "Es zeigt sich: „…die Stadt wird im Sommer deutlich wärmer…“ [S1].";
+        let (_, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0);
+    }
+
+    #[test]
+    fn a_quote_with_an_inner_ellipsis_requires_every_long_segment_to_match() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Die Stadt wird im Sommer deutlich wärmer, vor allem nachts, als das Umland."
+                .to_string(),
+        );
+        let text =
+            "Es zeigt sich: „Die Stadt wird im Sommer deutlich wärmer … als das Umland“ [S1].";
+        let (_, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0);
+    }
+
+    #[test]
+    fn a_quote_with_an_inner_ellipsis_and_an_invented_segment_is_marked_sinngemaess() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Die Stadt wird im Sommer deutlich wärmer als das Umland.".to_string(),
+        );
+        let text = "Es zeigt sich: „Die Stadt wird im Sommer deutlich wärmer … niemals wieder kühler als zuvor“ [S1].";
+        let (out, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 1);
+        assert!(out.contains("[sinngemäß]"));
+    }
+
+    #[test]
+    fn quotes_under_twelve_normalised_characters_are_left_untouched_even_if_invented() {
+        let entries = HashMap::new();
+        let chunks = HashMap::new();
+        let text = "Man nennt das „ganz anders“ hier.";
+        let (out, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0);
+        assert_eq!(out, text);
     }
 
     fn candidate(title: &str, abstract_text: Option<&str>) -> Candidate {
