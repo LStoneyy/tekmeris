@@ -86,6 +86,10 @@ pub struct AppState {
     /// gesetze-im-internet.de (a `GiiLawProvider` outside tests; tests
     /// inject a wiremock-backed one or a fake).
     pub laws: Arc<dyn LawProvider>,
+    /// Searches and fetches case law from Open Legal Data (an
+    /// `OpenLegalDataProvider` outside tests; tests inject a
+    /// wiremock-backed one or a fake).
+    pub cases: Arc<dyn crate::legal::CaseLawProvider>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

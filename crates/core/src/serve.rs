@@ -167,6 +167,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         latex,
         office,
         laws: Arc::new(crate::legal::GiiLawProvider::default()),
+        cases: Arc::new(crate::legal::OpenLegalDataProvider::default()),
     };
 
     // Getting the embedder/reranker ready (loading local ONNX weights -

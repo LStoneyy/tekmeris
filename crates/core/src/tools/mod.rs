@@ -9,6 +9,8 @@ pub mod create_note;
 pub mod create_quiz;
 pub mod documents;
 pub mod fetch_open_access_pdf;
+pub mod legal_get_case;
+pub mod legal_search_cases;
 pub mod literature_search;
 pub mod registry;
 pub mod search_laws;

@@ -84,7 +84,7 @@ fn invoice_prompt() -> &'static str {
     static CELL: OnceLock<String> = OnceLock::new();
     prompt_with_rules(
         &CELL,
-        "Du unterstützt bei Rechnungen und Belegen in diesem Projekt. Prüfe Beträge, Fristen und Angaben anhand der Projektquellen und einer Websuche, wenn nötig.",
+        "Du recherchierst Rechnungsinhalte auf Basis der Projektquellen. Ermittle Gesetzestexte mit search_laws/add_law und lies sie mit search_sources; ermittle Entscheidungen mit legal_search_cases/legal_get_case. Nenne für jede Pflichtangabe die zugrunde liegende Norm als Paragraph mit Absatz (z. B. „§ 14 Abs. 4 UStG“). Keine Beratung zum Einzelfall.",
     )
 }
 
@@ -92,7 +92,7 @@ fn legal_prompt() -> &'static str {
     static CELL: OnceLock<String> = OnceLock::new();
     prompt_with_rules(
         &CELL,
-        "Du unterstützt bei rechtlichen Fragen auf Basis der Projektquellen. Arbeite präzise mit Gesetzes- und Vertragstexten und ergänze bei Bedarf eine Websuche.",
+        "Du beantwortest rechtliche Fragen auf Basis der Projektquellen. Ermittle Gesetzestexte mit search_laws/add_law und lies sie mit search_sources; ermittle Entscheidungen mit legal_search_cases/legal_get_case. Jede rechtliche Aussage nennt ihre Grundlage: Paragraph mit Absatz (z. B. „§ 14 Abs. 4 UStG“), Aktenzeichen mit Gericht und Datum, oder eine URL. Sag offen, wenn die Quellen die Frage nicht beantworten. Keine Beratung zum Einzelfall.",
     )
 }
 
@@ -121,6 +121,8 @@ const LEGAL_TOOLS: &[&str] = &[
     "web_fetch",
     "search_laws",
     "add_law",
+    "legal_search_cases",
+    "legal_get_case",
 ];
 const INVOICE_TOOLS: &[&str] = &[
     "search_sources",
@@ -128,6 +130,8 @@ const INVOICE_TOOLS: &[&str] = &[
     "web_fetch",
     "search_laws",
     "add_law",
+    "legal_search_cases",
+    "legal_get_case",
 ];
 const GENERAL_TOOLS: &[&str] = &[
     "search_sources",
@@ -226,6 +230,7 @@ pub fn spec(mode: Mode) -> ModeSpec {
 pub fn required_footer(mode: Mode) -> Option<&'static str> {
     match mode {
         Mode::Legal => Some("Hinweis: Dies ist keine Rechtsberatung."),
+        Mode::Invoice => Some("Hinweis: Dies ist keine Rechts- oder Steuerberatung."),
         _ => None,
     }
 }
@@ -303,7 +308,21 @@ mod tests {
                 "web_search",
                 "web_fetch",
                 "search_laws",
-                "add_law"
+                "add_law",
+                "legal_search_cases",
+                "legal_get_case",
+            ]
+        );
+        assert_eq!(
+            spec(Mode::Invoice).tools,
+            &[
+                "search_sources",
+                "web_search",
+                "web_fetch",
+                "search_laws",
+                "add_law",
+                "legal_search_cases",
+                "legal_get_case",
             ]
         );
         assert_eq!(
@@ -361,17 +380,25 @@ mod tests {
     }
 
     #[test]
-    fn only_legal_mode_has_a_required_footer() {
+    fn only_legal_and_invoice_mode_have_a_required_footer() {
         for &mode in ALL_MODES {
-            if mode == Mode::Legal {
-                assert_eq!(
+            match mode {
+                Mode::Legal => assert_eq!(
                     required_footer(mode),
                     Some("Hinweis: Dies ist keine Rechtsberatung.")
-                );
-            } else {
-                assert_eq!(required_footer(mode), None);
+                ),
+                Mode::Invoice => assert_eq!(
+                    required_footer(mode),
+                    Some("Hinweis: Dies ist keine Rechts- oder Steuerberatung.")
+                ),
+                _ => assert_eq!(required_footer(mode), None),
             }
         }
+    }
+
+    #[test]
+    fn the_two_required_footers_are_distinct() {
+        assert_ne!(required_footer(Mode::Legal), required_footer(Mode::Invoice));
     }
 
     #[test]

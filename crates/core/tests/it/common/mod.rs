@@ -237,6 +237,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         latex: Arc::new(FakeLatexEngine::default()),
         office: Arc::new(FakeOfficeEngine::default()),
         laws: Arc::new(GiiLawProvider::default()),
+        cases: Arc::new(tekmeris_core::legal::OpenLegalDataProvider::default()),
     };
     let router = api::router(state.clone());
 

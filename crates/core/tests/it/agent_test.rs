@@ -491,6 +491,28 @@ async fn legal_mode_appends_footer_exactly_once() {
 }
 
 #[tokio::test]
+async fn invoice_mode_appends_its_own_distinct_footer_exactly_once() {
+    let app = build(None).await;
+    let project_id = create_project(&app, "invoice").await;
+
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta(
+            "Für die Kleinbetragsrechnung reicht eine vereinfachte Angabe. Hinweis: Dies ist keine Rechts- oder Steuerberatung.".into(),
+        )),
+        done(10),
+    ]);
+
+    let deps = base_deps(&app, &project_id, Mode::Invoice, "Frage");
+    let (outcome, _events) = run(deps, tokio_util::sync::CancellationToken::new()).await;
+
+    let occurrences = outcome
+        .content
+        .matches("Hinweis: Dies ist keine Rechts- oder Steuerberatung.")
+        .count();
+    assert_eq!(occurrences, 1);
+}
+
+#[tokio::test]
 async fn cancellation_mid_stream_returns_cancelled_with_partial_text() {
     let app = build(None).await;
     let project_id = create_project(&app, "general").await;

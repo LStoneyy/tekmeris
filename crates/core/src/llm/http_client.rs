@@ -2,7 +2,9 @@ use std::time::Duration;
 
 /// Per-request timeout for a chat completion call (streaming excluded: it
 /// has no total timeout, only the client's idle/read timeout applies).
-pub const CHAT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Generous on purpose: a local model that reasons before a long
+/// structured answer easily needs several minutes for one request.
+pub const CHAT_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Per-request timeout for cheap listing calls (`/models`, Ollama
 /// `/api/tags` and `/api/show`).

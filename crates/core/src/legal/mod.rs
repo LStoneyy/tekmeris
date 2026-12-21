@@ -3,6 +3,7 @@
 
 pub mod alias;
 pub mod cache;
+pub mod cases;
 pub mod import;
 pub mod parse;
 pub mod provider;
@@ -11,6 +12,10 @@ pub mod types;
 
 pub use alias::search_index;
 pub use cache::{default_index_cache_path, load_or_refresh_index, DEFAULT_MAX_AGE};
+pub use cases::{
+    store_case_document, CaseDocument, CaseHit, CaseLawError, CaseLawProvider,
+    OpenLegalDataProvider,
+};
 pub use import::{find_law_source, import_law, law_meta, ImportLawError, LawMeta};
 pub use parse::{parse_law_xml, ParseError};
 pub use provider::{FetchLawError, GiiLawProvider, IndexError, LawProvider};

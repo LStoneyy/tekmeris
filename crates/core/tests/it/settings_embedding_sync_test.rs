@@ -79,6 +79,7 @@ async fn build_state_with_remote_embedder(data_dir: &std::path::Path) -> AppStat
             std::env::temp_dir(),
         )),
         laws: Arc::new(tekmeris_core::legal::GiiLawProvider::default()),
+        cases: Arc::new(tekmeris_core::legal::OpenLegalDataProvider::default()),
     }
 }
 

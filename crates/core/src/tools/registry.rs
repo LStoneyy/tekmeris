@@ -14,6 +14,8 @@ use super::documents::{
     RemoveSlideTool, ReplaceInDocumentTool, UpdateDocumentTool,
 };
 use super::fetch_open_access_pdf::FetchOpenAccessPdfTool;
+use super::legal_get_case::LegalGetCaseTool;
+use super::legal_search_cases::LegalSearchCasesTool;
 use super::literature_search::LiteratureSearchTool;
 use super::search_laws::SearchLawsTool;
 use super::search_sources::SearchSourcesTool;
@@ -68,6 +70,8 @@ impl ToolRegistry {
             Arc::new(RemoveSlideTool) as Arc<dyn Tool>,
             Arc::new(SearchLawsTool) as Arc<dyn Tool>,
             Arc::new(AddLawTool) as Arc<dyn Tool>,
+            Arc::new(LegalSearchCasesTool) as Arc<dyn Tool>,
+            Arc::new(LegalGetCaseTool) as Arc<dyn Tool>,
         ] {
             tools.insert(tool.spec().name, tool);
         }

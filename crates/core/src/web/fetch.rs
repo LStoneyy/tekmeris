@@ -389,10 +389,17 @@ fn render_excluding(
     }
 }
 
+/// Converts an HTML fragment to plain(ish) text, the same way page
+/// content is converted before chunking. Shared with the case law
+/// client, which has no notion of boilerplate to strip first.
+pub(crate) fn html_to_text(html: &str) -> String {
+    htmd::convert(html).unwrap_or_default()
+}
+
 /// Splits markdown text into headings/paragraphs the same way the
 /// fallback ingestor does, so the existing chunker can be reused for web
 /// pages (which have no notion of page numbers).
-fn markdown_to_document(title: Option<String>, markdown: &str) -> ExtractedDocument {
+pub(crate) fn markdown_to_document(title: Option<String>, markdown: &str) -> ExtractedDocument {
     let blocks = crate::sources::fallback::markdown_blocks(markdown);
     ExtractedDocument {
         title,
