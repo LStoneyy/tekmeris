@@ -166,6 +166,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         renderer: Arc::new(crate::docs::typst::LocalTypstRenderer),
         latex,
         office,
+        laws: Arc::new(crate::legal::GiiLawProvider::default()),
     };
 
     // Getting the embedder/reranker ready (loading local ONNX weights -
@@ -190,6 +191,15 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
             }
         });
     }
+
+    // Keeps imported laws up to date: one pass right away, then every
+    // 24h for the life of the process. A single source's failure is
+    // logged and skipped (see `refresh_due_laws`), never fatal.
+    tokio::spawn(crate::legal::spawn_periodic_refresh(
+        state.clone(),
+        crate::legal::DEFAULT_REFRESH_MAX_AGE,
+        crate::legal::DEFAULT_REFRESH_INTERVAL,
+    ));
 
     Ok(state)
 }

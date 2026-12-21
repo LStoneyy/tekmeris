@@ -115,8 +115,20 @@ const RESEARCH_TOOLS: &[&str] = &[
     "zotero_get_pdf",
     "zotero_bibliography",
 ];
-const LEGAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
-const INVOICE_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
+const LEGAL_TOOLS: &[&str] = &[
+    "search_sources",
+    "web_search",
+    "web_fetch",
+    "search_laws",
+    "add_law",
+];
+const INVOICE_TOOLS: &[&str] = &[
+    "search_sources",
+    "web_search",
+    "web_fetch",
+    "search_laws",
+    "add_law",
+];
 const GENERAL_TOOLS: &[&str] = &[
     "search_sources",
     "web_search",
@@ -286,7 +298,13 @@ mod tests {
         );
         assert_eq!(
             spec(Mode::Legal).tools,
-            &["search_sources", "web_search", "web_fetch"]
+            &[
+                "search_sources",
+                "web_search",
+                "web_fetch",
+                "search_laws",
+                "add_law"
+            ]
         );
         assert_eq!(
             spec(Mode::General).tools,

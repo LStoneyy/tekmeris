@@ -6,6 +6,10 @@ use tekmeris_core::db;
 use tekmeris_core::docs::latex::{LatexEngine, LatexOutput, RenderError as LatexRenderError};
 use tekmeris_core::docs::office::{OfficeEngine, OfficeOutput};
 use tekmeris_core::docs::outline::SlideOutline;
+use tekmeris_core::legal::{
+    parse_law_xml, FetchLawError, GiiLawProvider, IndexError, LawDocument, LawIndexEntry,
+    LawProvider,
+};
 use tekmeris_core::llm::{LlmProvider, MockProvider};
 use tekmeris_core::retrieval::mock::{HashEmbedder, OverlapReranker};
 use tekmeris_core::retrieval::{vector, Embedder, Reranker, VectorIndexer};
@@ -232,6 +236,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         renderer: Arc::new(tekmeris_core::docs::typst::LocalTypstRenderer),
         latex: Arc::new(FakeLatexEngine::default()),
         office: Arc::new(FakeOfficeEngine::default()),
+        laws: Arc::new(GiiLawProvider::default()),
     };
     let router = api::router(state.clone());
 
@@ -256,4 +261,72 @@ pub async fn body_json(resp: axum::response::Response) -> serde_json::Value {
 pub async fn body_text(resp: axum::response::Response) -> String {
     let bytes = body_bytes(resp).await;
     String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+const USTG_FIXTURE: &str = include_str!("../../fixtures/laws/ustg-excerpt.xml");
+
+/// A `LawProvider` test double backed by the UStG excerpt fixture,
+/// instead of a real `gesetze-im-internet.de` request. `fetch`'s
+/// `build_date` and whether every call fails are both mutable through
+/// shared interior state, so a test can simulate "unchanged upstream",
+/// "law changed" and "upstream unreachable" without touching the
+/// network.
+pub struct FakeLawProvider {
+    doc: std::sync::Mutex<LawDocument>,
+    failing: std::sync::atomic::AtomicBool,
+}
+
+impl FakeLawProvider {
+    /// The slug the fixture is served under; only slug `fetch` accepts.
+    pub const SLUG: &'static str = "ustg_1980";
+
+    pub fn fixture() -> Self {
+        let doc = parse_law_xml(USTG_FIXTURE, Self::SLUG).expect("parse UStG fixture");
+        Self {
+            doc: std::sync::Mutex::new(doc),
+            failing: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Changes the fixture's `build_date`, so the next `fetch` looks like
+    /// an upstream update (or, left as is, an unchanged law).
+    pub fn set_build_date(&self, build_date: &str) {
+        self.doc.lock().unwrap().build_date = build_date.to_string();
+    }
+
+    /// Makes every subsequent `fetch`/`index` call fail, standing in for
+    /// an unreachable upstream.
+    pub fn set_failing(&self, failing: bool) {
+        self.failing
+            .store(failing, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl LawProvider for FakeLawProvider {
+    async fn index(&self) -> Result<Vec<LawIndexEntry>, IndexError> {
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(IndexError::Network("fake provider set to fail".into()));
+        }
+        Ok(vec![
+            LawIndexEntry {
+                slug: Self::SLUG.to_string(),
+                title: "Umsatzsteuergesetz".to_string(),
+            },
+            LawIndexEntry {
+                slug: "bgb".to_string(),
+                title: "Bürgerliches Gesetzbuch".to_string(),
+            },
+        ])
+    }
+
+    async fn fetch(&self, slug: &str) -> Result<LawDocument, FetchLawError> {
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(FetchLawError::Network("fake provider set to fail".into()));
+        }
+        if slug != Self::SLUG {
+            return Err(FetchLawError::NotFound);
+        }
+        Ok(self.doc.lock().unwrap().clone())
+    }
 }

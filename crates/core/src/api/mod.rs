@@ -4,6 +4,7 @@ mod bibliography;
 mod chats;
 mod docs;
 mod health;
+mod laws;
 mod learning;
 mod literature;
 mod messages;
@@ -131,6 +132,9 @@ pub fn router(state: AppState) -> Router {
                 .delete(sources::delete),
         )
         .route("/sources/{id}/reingest", post(sources::reingest))
+        .route("/laws", get(laws::list))
+        .route("/projects/{id}/sources/law", post(laws::create_law_source))
+        .route("/sources/{id}/refresh-law", post(laws::refresh_law))
         .route("/projects/{id}/web-search", post(web::web_search))
         .route("/projects/{id}/sources/web", post(web::create_web_source))
         .route("/literature/search", post(literature::search))

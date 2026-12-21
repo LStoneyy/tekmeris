@@ -155,6 +155,19 @@ pub async fn find_web_source_by_url(
     row.map(from_row).transpose().map_err(DbError::from)
 }
 
+/// Lists every source of `kind` across all projects, used by background
+/// jobs (e.g. the law refresh task) that work across the whole instance
+/// rather than one project at a time.
+pub async fn list_by_kind(pool: &SqlitePool, kind: &str) -> DbResult<Vec<SourceRecord>> {
+    let rows = sqlx::query("SELECT * FROM sources WHERE kind = ?1 ORDER BY created_at ASC")
+        .bind(kind)
+        .fetch_all(pool)
+        .await?;
+    rows.into_iter()
+        .map(|r| from_row(r).map_err(DbError::from))
+        .collect()
+}
+
 /// Finds a source in `project_id` with this exact (already normalised)
 /// DOI, so importing the same literature hit twice returns the existing
 /// source instead of creating a duplicate.

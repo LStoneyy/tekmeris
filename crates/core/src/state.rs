@@ -9,6 +9,7 @@ use crate::db::providers::ProviderRecord;
 use crate::docs::latex::LatexEngine;
 use crate::docs::office::OfficeEngine;
 use crate::docs::typst::TypstRenderer;
+use crate::legal::LawProvider;
 use crate::literature::LiteratureBaseUrls;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
 use crate::retrieval::{Embedder, Reranker};
@@ -81,6 +82,10 @@ pub struct AppState {
     /// Builds `.pptx` slide decks via the external `officecli`.
     /// `available()` is `false` when no `officecli` was found at startup.
     pub office: Arc<dyn OfficeEngine>,
+    /// Looks up and fetches German federal laws from
+    /// gesetze-im-internet.de (a `GiiLawProvider` outside tests; tests
+    /// inject a wiremock-backed one or a fake).
+    pub laws: Arc<dyn LawProvider>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

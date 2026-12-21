@@ -5,6 +5,7 @@ use std::time::Instant;
 use crate::harness::modes::ModeSpec;
 use crate::llm::ToolDef;
 
+use super::add_law::AddLawTool;
 use super::create_flashcards::CreateFlashcardsTool;
 use super::create_note::CreateNoteTool;
 use super::create_quiz::CreateQuizTool;
@@ -14,6 +15,7 @@ use super::documents::{
 };
 use super::fetch_open_access_pdf::FetchOpenAccessPdfTool;
 use super::literature_search::LiteratureSearchTool;
+use super::search_laws::SearchLawsTool;
 use super::search_sources::SearchSourcesTool;
 use super::web_fetch::WebFetchTool;
 use super::web_search::WebSearchTool;
@@ -64,6 +66,8 @@ impl ToolRegistry {
             Arc::new(EditSlideTool) as Arc<dyn Tool>,
             Arc::new(AddSlideTool) as Arc<dyn Tool>,
             Arc::new(RemoveSlideTool) as Arc<dyn Tool>,
+            Arc::new(SearchLawsTool) as Arc<dyn Tool>,
+            Arc::new(AddLawTool) as Arc<dyn Tool>,
         ] {
             tools.insert(tool.spec().name, tool);
         }

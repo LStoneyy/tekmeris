@@ -110,8 +110,11 @@ fn split_sentences(text: &str) -> Vec<&str> {
 
 /// Splits an overlong `text` into pieces no longer than `max_chars`,
 /// preferring sentence boundaries, then whitespace, never inside a UTF-8
-/// character.
-fn split_overlong(text: &str, max_chars: usize) -> Vec<String> {
+/// character. Exposed crate-wide so the law importer can split an
+/// overlong Absatz the same way, without pulling in all of
+/// `chunk_document`'s heading/page packing (a law chunk is one Absatz,
+/// not a packed run of paragraphs).
+pub(crate) fn split_overlong(text: &str, max_chars: usize) -> Vec<String> {
     if text.chars().count() <= max_chars {
         return vec![text.to_string()];
     }

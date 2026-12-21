@@ -6,6 +6,7 @@ pub mod docs;
 pub mod error;
 pub mod harness;
 pub mod learning;
+pub mod legal;
 pub mod literature;
 pub mod llm;
 pub mod recipes;

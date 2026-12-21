@@ -295,6 +295,7 @@ mod tests {
                 None,
                 std::env::temp_dir(),
             )),
+            laws: Arc::new(crate::legal::GiiLawProvider::default()),
         }
     }
 
