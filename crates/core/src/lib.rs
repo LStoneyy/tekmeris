@@ -2,6 +2,7 @@ pub mod api;
 pub mod bibliography;
 pub mod config;
 pub mod db;
+pub mod docs;
 pub mod error;
 pub mod harness;
 pub mod learning;

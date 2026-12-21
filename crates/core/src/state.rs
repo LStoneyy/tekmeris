@@ -6,6 +6,7 @@ use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
 use crate::db::providers::ProviderRecord;
+use crate::docs::typst::TypstRenderer;
 use crate::literature::LiteratureBaseUrls;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
 use crate::retrieval::{Embedder, Reranker};
@@ -70,6 +71,8 @@ pub struct AppState {
     /// `embedding.*` writes in quick succession): `true` for the whole
     /// duration of one run, including any reindexing it triggers.
     pub vector_sync_running: Arc<std::sync::atomic::AtomicBool>,
+    /// Compiles Typst asset sources to PDF + SVG previews.
+    pub renderer: Arc<dyn TypstRenderer>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

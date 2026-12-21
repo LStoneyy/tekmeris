@@ -139,6 +139,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         tools: Arc::new(crate::tools::ToolRegistry::builtin()),
         running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        renderer: Arc::new(crate::docs::typst::LocalTypstRenderer),
     };
 
     // Getting the embedder/reranker ready (loading local ONNX weights -

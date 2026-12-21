@@ -285,6 +285,7 @@ mod tests {
             tools: Arc::new(ToolRegistry::builtin()),
             running_turns: Arc::new(Mutex::new(HashMap::new())),
             vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            renderer: Arc::new(crate::docs::typst::LocalTypstRenderer),
         }
     }
 

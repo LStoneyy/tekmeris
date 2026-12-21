@@ -1,0 +1,381 @@
+mod common;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use serde_json::json;
+use tower::ServiceExt;
+
+use common::{body_bytes, body_json, build, TestApp};
+
+fn json_request(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn get_request(uri: &str) -> Request<Body> {
+    Request::builder()
+        .method("GET")
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn delete_request(uri: &str) -> Request<Body> {
+    Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
+}
+
+async fn create_project(app: &TestApp) -> String {
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            "/api/projects",
+            json!({ "name": "Dokumentenprojekt" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    body_json(resp).await["id"].as_str().unwrap().to_string()
+}
+
+const VALID_SOURCE: &str = "= Überschrift\nEin kurzer Absatz.";
+
+#[tokio::test]
+async fn create_asset_renders_a_first_ready_version() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "typst", "title": "Bericht", "source": VALID_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = body_json(resp).await;
+    assert_eq!(body["asset"]["title"], "Bericht");
+    assert_eq!(body["asset"]["current_version"], 1);
+    assert_eq!(body["asset"]["status"], "ready");
+    assert_eq!(body["versions"].as_array().unwrap().len(), 1);
+    assert_eq!(body["versions"][0]["version"], 1);
+    assert_eq!(body["versions"][0]["status"], "ready");
+    assert!(body["versions"][0]["has_output"].as_bool().unwrap());
+    assert_eq!(body["versions"][0]["preview_count"], 1);
+}
+
+#[tokio::test]
+async fn creating_an_unsupported_kind_is_rejected() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "latex", "title": "Bericht", "source": "..." }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = body_json(resp).await;
+    assert_eq!(
+        body["error"]["message"],
+        "Dieses Format wird noch nicht unterstützt."
+    );
+}
+
+#[tokio::test]
+async fn list_for_project_reports_the_current_versions_status() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    app.router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "typst", "title": "Bericht", "source": VALID_SOURCE }),
+        ))
+        .await
+        .unwrap();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/projects/{project_id}/assets")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    let list = body.as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["title"], "Bericht");
+    assert_eq!(list[0]["status"], "ready");
+}
+
+#[tokio::test]
+async fn adding_a_version_increments_it_and_keeps_the_previous_one() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "typst", "title": "Bericht", "source": VALID_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/assets/{asset_id}/versions"),
+            json!({ "source": "= Zweite Fassung\nAnderer Text.", "note": "Korrektur" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let version = body_json(resp).await;
+    assert_eq!(version["version"], 2);
+    assert_eq!(version["status"], "ready");
+    assert_eq!(version["note"], "Korrektur");
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/assets/{asset_id}")))
+        .await
+        .unwrap();
+    let body = body_json(resp).await;
+    assert_eq!(body["asset"]["current_version"], 2);
+    assert_eq!(body["versions"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_failed_render_keeps_the_source_and_reports_the_error() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "typst", "title": "Kaputt", "source": "#let x = (" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = body_json(resp).await;
+    assert_eq!(body["asset"]["status"], "failed");
+    let version = &body["versions"][0];
+    assert_eq!(version["status"], "failed");
+    let error = version["error"].as_str().unwrap();
+    assert!(error.starts_with("Typst-Fehler:"));
+    let asset_id = body["asset"]["id"].as_str().unwrap().to_string();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/source"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let source = String::from_utf8(body_bytes(resp).await.to_vec()).unwrap();
+    assert_eq!(source, "#let x = (");
+}
+
+#[tokio::test]
+async fn output_and_preview_are_served_with_the_right_headers() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "typst", "title": "Bericht", "source": VALID_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/output"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/pdf"
+    );
+    let pdf = body_bytes(resp).await;
+    assert!(pdf.starts_with(b"%PDF"));
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/preview/1"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        resp.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(),
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    );
+    assert_eq!(
+        resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+        "nosniff"
+    );
+    let svg = body_bytes(resp).await;
+    assert!(svg.starts_with(b"<svg") || svg.windows(4).any(|w| w == b"<svg"));
+}
+
+#[tokio::test]
+async fn deleting_an_asset_removes_its_files() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "typst", "title": "Bericht", "source": VALID_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    let body = body_json(resp).await;
+    let asset_id = body["asset"]["id"].as_str().unwrap().to_string();
+
+    let asset_dir = app
+        .state
+        .files_dir
+        .join(&project_id)
+        .join("assets")
+        .join(&asset_id);
+    assert!(asset_dir.exists());
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(delete_request(&format!("/api/assets/{asset_id}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert!(!asset_dir.exists());
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/assets/{asset_id}")))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_unknown_asset_id_is_a_404_everywhere() {
+    let app = build(None).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request("/api/assets/does-not-exist"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request("/api/assets/does-not-exist/versions/1/output"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(delete_request("/api/assets/does-not-exist"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn renaming_an_asset_updates_its_title() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "typst", "title": "Alter Titel", "source": VALID_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "PATCH",
+            &format!("/api/assets/{asset_id}"),
+            json!({ "title": "Neuer Titel" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["title"], "Neuer Titel");
+}

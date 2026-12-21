@@ -1,3 +1,4 @@
+mod assets;
 pub mod auth;
 mod bibliography;
 mod chats;
@@ -173,6 +174,27 @@ pub fn router(state: AppState) -> Router {
             post(learning::generate_flashcards),
         )
         .route("/projects/{id}/learn/quiz", post(learning::generate_quiz))
+        .route(
+            "/projects/{id}/assets",
+            get(assets::list_for_project).post(assets::create),
+        )
+        .route(
+            "/assets/{id}",
+            get(assets::get).patch(assets::patch).delete(assets::delete),
+        )
+        .route("/assets/{id}/versions", post(assets::add_version))
+        .route(
+            "/assets/{id}/versions/{version}/source",
+            get(assets::get_source),
+        )
+        .route(
+            "/assets/{id}/versions/{version}/output",
+            get(assets::get_output),
+        )
+        .route(
+            "/assets/{id}/versions/{version}/preview/{n}",
+            get(assets::get_preview),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

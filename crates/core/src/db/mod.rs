@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod cards;
 pub mod chats;
 pub mod messages;

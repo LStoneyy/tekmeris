@@ -92,6 +92,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         tools: Arc::new(tekmeris_core::tools::ToolRegistry::builtin()),
         running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        renderer: Arc::new(tekmeris_core::docs::typst::LocalTypstRenderer),
     };
     let router = api::router(state.clone());
 
