@@ -179,8 +179,10 @@ async fn plan_outline(
         "Thema: {topic}\n\
          Erstelle eine Gliederung mit genau {requested_sections} Abschnitten. Jeder Abschnitt \
          braucht eine kurze Überschrift, eine Zusammenfassung (1-3 Sätze) des geplanten Inhalts, \
-         und - falls passend - die Schlüssel der Quellen, die zentral für diesen Abschnitt sind. \
-         Verwende nur Schlüssel aus der folgenden Liste.\n\nQuellen:\n{sources_block}"
+         und in `source_keys` die Schlüssel der Quellen, die für diesen Abschnitt zentral sind. \
+         Der Schlüssel ist der Text vor dem ersten Doppelpunkt jeder Zeile; übernimm ihn \
+         unverändert. Ordne jede Quelle mindestens einem Abschnitt zu und verwende nur \
+         Schlüssel aus der folgenden Liste.\n\nQuellen:\n{sources_block}"
     );
     decide(
         provider,
@@ -191,6 +193,14 @@ async fn plan_outline(
         &outline_schema(),
     )
     .await
+}
+
+/// Reduces a key to lowercase letters and digits for tolerant matching.
+fn normalize_key(key: &str) -> String {
+    key.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
 }
 
 fn clamp_sections(mut sections: Vec<SectionDecision>, topic: &str) -> Vec<SectionDecision> {
@@ -375,8 +385,12 @@ pub async fn run(
         Err(err) => return fail_model_unreachable(&events, 1, &err).await,
     };
 
-    let known_keys: std::collections::HashSet<&str> =
-        bib_sources.iter().map(|s| s.citekey.as_str()).collect();
+    // Models tend to return keys with stray punctuation or different
+    // casing, so matching is tolerant and maps back to the exact key.
+    let known_keys: std::collections::HashMap<String, &str> = bib_sources
+        .iter()
+        .map(|s| (normalize_key(&s.citekey), s.citekey.as_str()))
+        .collect();
     let sections: Vec<(String, String, Vec<String>)> = clamp_sections(decision.sections, &topic)
         .into_iter()
         .map(|s| {
@@ -385,8 +399,17 @@ pub async fn run(
             let keys: Vec<String> = s
                 .source_keys
                 .into_iter()
-                .filter(|k| known_keys.contains(k.as_str()))
-                .collect();
+                .filter_map(|k| {
+                    known_keys
+                        .get(&normalize_key(&k))
+                        .map(|key| key.to_string())
+                })
+                .fold(Vec::new(), |mut acc, key| {
+                    if !acc.contains(&key) {
+                        acc.push(key);
+                    }
+                    acc
+                });
             (heading, summary, keys)
         })
         .collect();
@@ -483,4 +506,19 @@ pub async fn run(
 
 fn service_error_message(err: &ServiceError) -> String {
     err.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_key;
+
+    #[test]
+    fn keys_match_despite_case_and_punctuation() {
+        assert_eq!(normalize_key("`Murray2025Meta`:"), "murray2025meta");
+        assert_eq!(
+            normalize_key(" [ewanmurray2025meta] "),
+            "ewanmurray2025meta"
+        );
+        assert_ne!(normalize_key("murray2025"), normalize_key("murray2024"));
+    }
 }
