@@ -11,18 +11,26 @@ use sqlx::SqlitePool;
 
 use crate::db::assets::{self, AssetRecord, AssetVersionRecord};
 use crate::db::projects;
+use crate::docs::outline::SlideOutline;
 use crate::docs::service::{self, ServiceError};
 use crate::docs::store;
+use crate::docs::templates;
 use crate::docs::typst::MAX_SOURCE_BYTES;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
 const UNSUPPORTED_KIND_MESSAGE: &str = "Dieses Format wird noch nicht unterstützt.";
+const PPTX_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+/// Slide decks default to German (the application's user-facing
+/// language throughout); there is no per-request language choice yet.
+const SLIDES_LANGUAGE_GERMAN: bool = true;
 
 fn map_service_error(err: ServiceError) -> ApiError {
     match err {
         ServiceError::Db(e) => ApiError::from(e),
         ServiceError::Io(e) => ApiError::Internal(anyhow::anyhow!(e)),
+        ServiceError::Json(e) => ApiError::Internal(anyhow::anyhow!(e)),
     }
 }
 
@@ -136,8 +144,27 @@ async fn to_detail_response(
     pool: &SqlitePool,
     record: AssetRecord,
 ) -> ApiResult<AssetDetailResponse> {
+    // Derives the current version's status from this same `versions` list
+    // instead of a second query (as `to_response` does): a background
+    // render (LaTeX, Office) can flip a version from `rendering` to
+    // `ready`/`failed` between two separate queries, which would
+    // otherwise let this response's `asset.status` and `versions[..]`
+    // disagree with each other.
     let versions = assets::list_versions(pool, &record.id).await?;
-    let asset = to_response(pool, record).await?;
+    let status = versions
+        .iter()
+        .find(|v| v.version == record.current_version)
+        .map(|v| v.status.clone());
+    let asset = AssetResponse {
+        id: record.id,
+        project_id: record.project_id,
+        kind: record.kind,
+        title: record.title,
+        current_version: record.current_version,
+        status,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+    };
     Ok(AssetDetailResponse {
         asset,
         versions: versions.into_iter().map(Into::into).collect(),
@@ -195,6 +222,59 @@ pub async fn create(
     ))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlidesFormat {
+    Beamer,
+    Pptx,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateSlidesRequest {
+    pub format: SlidesFormat,
+    pub outline: SlideOutline,
+}
+
+/// Creates a slide deck asset from a [`SlideOutline`]: a Beamer deck is a
+/// normal `latex` asset (the outline is rendered to a `.tex` source via
+/// `templates::beamer_from_outline` up front, then compiled exactly like
+/// any other LaTeX asset); a `.pptx` deck is a `pptx` asset built via the
+/// `officecli` path.
+pub async fn create_slides(
+    State(state): State<AppState>,
+    Path(project_id): Path<String>,
+    Json(body): Json<CreateSlidesRequest>,
+) -> ApiResult<(StatusCode, Json<AssetDetailResponse>)> {
+    projects::get(&state.pool, &project_id).await?;
+    body.outline
+        .validate()
+        .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+
+    let result = match body.format {
+        SlidesFormat::Beamer => {
+            let source = templates::beamer_from_outline(&body.outline, SLIDES_LANGUAGE_GERMAN);
+            service::create_latex_asset(&state, &project_id, &body.outline.title, &source, None)
+                .await
+                .map_err(map_service_error)?
+        }
+        SlidesFormat::Pptx => service::create_pptx_asset(
+            &state,
+            &project_id,
+            &body.outline.title,
+            &body.outline,
+            None,
+        )
+        .await
+        .map_err(map_service_error)?,
+    };
+    let versions = vec![result.version.into()];
+    let asset = to_response(&state.pool, result.asset).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(AssetDetailResponse { asset, versions }),
+    ))
+}
+
 pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -235,7 +315,10 @@ pub async fn delete(
 
 #[derive(Debug, Deserialize)]
 pub struct AddVersionRequest {
-    pub source: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub outline: Option<SlideOutline>,
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -246,16 +329,34 @@ pub async fn add_version(
     Json(body): Json<AddVersionRequest>,
 ) -> ApiResult<(StatusCode, Json<AssetVersionResponse>)> {
     let asset = assets::get(&state.pool, &id).await?;
-    check_source_size(&body.source)?;
 
     let version = match asset.kind.as_str() {
         "typst" => {
-            service::add_typst_version(&state, &id, &body.source, body.note.as_deref(), None)
+            let source = body
+                .source
+                .ok_or_else(|| ApiError::BadRequest("Quelltext fehlt.".into()))?;
+            check_source_size(&source)?;
+            service::add_typst_version(&state, &id, &source, body.note.as_deref(), None)
                 .await
                 .map_err(map_service_error)?
         }
         "latex" => {
-            service::add_latex_version(&state, &id, &body.source, body.note.as_deref(), None)
+            let source = body
+                .source
+                .ok_or_else(|| ApiError::BadRequest("Quelltext fehlt.".into()))?;
+            check_source_size(&source)?;
+            service::add_latex_version(&state, &id, &source, body.note.as_deref(), None)
+                .await
+                .map_err(map_service_error)?
+        }
+        "pptx" => {
+            let outline = body
+                .outline
+                .ok_or_else(|| ApiError::BadRequest("Gliederung fehlt.".into()))?;
+            outline
+                .validate()
+                .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+            service::add_pptx_version(&state, &id, &outline, body.note.as_deref(), None)
                 .await
                 .map_err(map_service_error)?
         }
@@ -288,6 +389,7 @@ pub async fn get_source(
     Path((id, version)): Path<(String, i64)>,
 ) -> ApiResult<Response> {
     let record = assets::get_version(&state.pool, &id, version).await?;
+    let asset = assets::get(&state.pool, &id).await?;
     let rel_path = record.source_path.ok_or_else(|| {
         ApiError::NotFound("Quelltext ist für diese Version nicht vorhanden".into())
     })?;
@@ -297,7 +399,14 @@ pub async fn get_source(
         "Quelltext fehlt auf der Festplatte",
     )
     .await?;
-    Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response())
+    // A `pptx` asset's "source" is the outline it was built from, kept as
+    // JSON; every other kind keeps an actual source file as plain text.
+    let content_type = if asset.kind == "pptx" {
+        "application/json"
+    } else {
+        "text/plain; charset=utf-8"
+    };
+    Ok(([(header::CONTENT_TYPE, content_type)], bytes).into_response())
 }
 
 pub async fn get_output(
@@ -308,25 +417,39 @@ pub async fn get_output(
     let asset = assets::get(&state.pool, &id).await?;
     let rel_path = record
         .output_path
-        .ok_or_else(|| ApiError::NotFound("Für diese Version gibt es kein PDF".into()))?;
+        .ok_or_else(|| ApiError::NotFound("Für diese Version gibt es keine Ausgabedatei".into()))?;
     let bytes = read_version_file(
         &state,
         std::path::Path::new(&rel_path),
-        "PDF fehlt auf der Festplatte",
+        "Ausgabedatei fehlt auf der Festplatte",
     )
     .await?;
     let filename = slugify(&asset.title);
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/pdf".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("inline; filename=\"{filename}.pdf\""),
-            ),
-        ],
-        bytes,
-    )
-        .into_response())
+    if asset.kind == "pptx" {
+        Ok((
+            [
+                (header::CONTENT_TYPE, PPTX_CONTENT_TYPE.to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{filename}.pptx\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response())
+    } else {
+        Ok((
+            [
+                (header::CONTENT_TYPE, "application/pdf".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("inline; filename=\"{filename}.pdf\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response())
+    }
 }
 
 pub async fn get_preview(

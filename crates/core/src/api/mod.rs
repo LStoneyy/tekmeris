@@ -179,6 +179,7 @@ pub fn router(state: AppState) -> Router {
             "/projects/{id}/assets",
             get(assets::list_for_project).post(assets::create),
         )
+        .route("/projects/{id}/slides", post(assets::create_slides))
         .route(
             "/assets/{id}",
             get(assets::get).patch(assets::patch).delete(assets::delete),

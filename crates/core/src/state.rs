@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::db::providers::ProviderRecord;
 use crate::docs::latex::LatexEngine;
+use crate::docs::office::OfficeEngine;
 use crate::docs::typst::TypstRenderer;
 use crate::literature::LiteratureBaseUrls;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
@@ -77,6 +78,9 @@ pub struct AppState {
     /// Compiles LaTeX asset sources to PDF via the external `tectonic`.
     /// `available()` is `false` when no `tectonic` was found at startup.
     pub latex: Arc<dyn LatexEngine>,
+    /// Builds `.pptx` slide decks via the external `officecli`.
+    /// `available()` is `false` when no `officecli` was found at startup.
+    pub office: Arc<dyn OfficeEngine>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

@@ -92,8 +92,9 @@ async fn run_inner(
         // (if any) through `embedding.model`/`embedding.base_url`
         // settings below; the bundled ONNX models are never used here.
         local_models: false,
-        // LaTeX asset rendering is irrelevant to the eval tool.
+        // LaTeX/Office asset rendering is irrelevant to the eval tool.
         tectonic_program: None,
+        officecli_program: None,
     };
 
     let mut state = tekmeris_core::build_state(&core_config).await?;

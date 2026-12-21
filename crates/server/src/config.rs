@@ -59,6 +59,7 @@ pub fn load_config(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Confi
         .unwrap_or(true);
 
     let tectonic_program = env("TEKMERIS_TECTONIC").map(PathBuf::from);
+    let officecli_program = env("TEKMERIS_OFFICECLI").map(PathBuf::from);
 
     Ok(Config {
         data_dir,
@@ -67,6 +68,7 @@ pub fn load_config(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Confi
         cors_origins,
         local_models,
         tectonic_program,
+        officecli_program,
     })
 }
 
@@ -192,6 +194,18 @@ mod tests {
         assert_eq!(
             cfg.tectonic_program,
             Some(PathBuf::from("/opt/bin/tectonic"))
+        );
+    }
+
+    #[test]
+    fn officecli_program_defaults_to_none_and_is_set_from_env() {
+        let cfg = load_config(env_map(&[])).unwrap();
+        assert_eq!(cfg.officecli_program, None);
+
+        let cfg = load_config(env_map(&[("TEKMERIS_OFFICECLI", "/opt/bin/officecli")])).unwrap();
+        assert_eq!(
+            cfg.officecli_program,
+            Some(PathBuf::from("/opt/bin/officecli"))
         );
     }
 

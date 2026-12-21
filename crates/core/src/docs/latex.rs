@@ -49,6 +49,16 @@ pub enum RenderError {
     Io(String),
     #[error("ungültiger Dateiname: {0}")]
     InvalidFileName(String),
+    /// Shared with [`crate::docs::office`]: `officecli` was not found.
+    #[error(
+        "Office-Dateien sind nicht eingerichtet: Das Programm officecli wurde nicht gefunden."
+    )]
+    OfficeEngineMissing,
+    /// Shared with [`crate::docs::office`]: any other failure while
+    /// driving `officecli` (a failed subcommand, a timeout, an oversized
+    /// or unsafe result, ...). The message is already human-readable.
+    #[error("Office-Fehler: {0}")]
+    Office(String),
 }
 
 /// Compiles a LaTeX source (plus any extra files it may reference, e.g. a
@@ -91,7 +101,8 @@ pub fn locate_tectonic(explicit: Option<PathBuf>) -> Option<PathBuf> {
     explicit.or_else(|| locate_on_path("tectonic"))
 }
 
-fn locate_on_path(name: &str) -> Option<PathBuf> {
+/// Shared with [`crate::docs::office`]'s own `locate_officecli`.
+pub(crate) fn locate_on_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     std::env::split_paths(&path_var).find_map(|dir| {
         let candidate = dir.join(name);

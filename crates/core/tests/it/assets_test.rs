@@ -9,8 +9,9 @@ use axum::Router;
 use serde_json::json;
 use tower::ServiceExt;
 
-use common::{body_bytes, body_json, build, FakeLatexEngine, TestApp};
+use common::{body_bytes, body_json, body_text, build, FakeLatexEngine, FakeOfficeEngine, TestApp};
 use tekmeris_core::docs::latex::LatexEngine;
+use tekmeris_core::docs::office::OfficeEngine;
 
 fn json_request(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
     Request::builder()
@@ -399,6 +400,13 @@ fn with_latex_engine(app: &TestApp, engine: Arc<dyn LatexEngine>) -> Router {
     tekmeris_core::api::router(state)
 }
 
+/// Same idea as `with_latex_engine`, for the Office engine.
+fn with_office_engine(app: &TestApp, engine: Arc<dyn OfficeEngine>) -> Router {
+    let mut state = app.state.clone();
+    state.office = engine;
+    tekmeris_core::api::router(state)
+}
+
 /// Polls `/api/assets/{id}` until its current version leaves `rendering`
 /// (LaTeX renders in the background) or gives up after a couple of
 /// seconds, so a stuck test fails loudly instead of hanging forever.
@@ -628,4 +636,324 @@ async fn docs_status_reports_latex_availability() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(body_json(resp).await["latex_available"], false);
+}
+
+// --- slide decks (Beamer and Office pptx) --------------------------------
+
+fn valid_outline() -> serde_json::Value {
+    json!({
+        "title": "Projektupdate",
+        "subtitle": "Q4",
+        "slides": [
+            {
+                "title": "Einleitung",
+                "key_message": "Alles im Plan",
+                "bullets": ["Punkt eins", "Punkt zwei"],
+                "source_refs": ["S1"],
+                "notes": "Betonen, dass alles im Plan ist."
+            },
+            {
+                "title": "Ausblick",
+                "bullets": ["Nächste Schritte"]
+            }
+        ]
+    })
+}
+
+#[tokio::test]
+async fn docs_status_reports_office_availability() {
+    let app = build(None).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request("/api/docs/status"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    assert_eq!(body["latex_available"], true);
+    assert_eq!(body["office_available"], true);
+
+    let router = with_office_engine(&app, Arc::new(FakeOfficeEngine::missing()));
+    let resp = router
+        .oneshot(get_request("/api/docs/status"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    assert_eq!(body["latex_available"], true);
+    assert_eq!(body["office_available"], false);
+}
+
+#[tokio::test]
+async fn creating_a_pptx_deck_renders_in_the_background_and_serves_the_file() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/slides"),
+            json!({ "format": "pptx", "outline": valid_outline() }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = body_json(resp).await;
+    assert_eq!(body["asset"]["title"], "Projektupdate");
+    assert_eq!(body["asset"]["status"], "rendering");
+    let asset_id = body["asset"]["id"].as_str().unwrap().to_string();
+
+    let detail = wait_until_rendered(&app.router, &asset_id).await;
+    assert_eq!(detail["asset"]["status"], "ready");
+    assert_eq!(detail["versions"][0]["preview_count"], 3); // title + 2 slides
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/output"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    );
+    let disposition = resp
+        .headers()
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(disposition.starts_with("attachment;"));
+    assert!(disposition.ends_with(".pptx\""));
+    let file = body_bytes(resp).await;
+    assert!(file.starts_with(b"PK"));
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/preview/1"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        resp.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(),
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    );
+    assert_eq!(
+        resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+        "nosniff"
+    );
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/source"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
+    let source: serde_json::Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
+    assert_eq!(source["title"], "Projektupdate");
+    assert_eq!(source["slides"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn creating_a_beamer_deck_is_a_latex_asset_whose_source_has_the_frames() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/slides"),
+            json!({ "format": "beamer", "outline": valid_outline() }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = body_json(resp).await;
+    assert_eq!(body["asset"]["title"], "Projektupdate");
+    let asset_id = body["asset"]["id"].as_str().unwrap().to_string();
+
+    let detail = wait_until_rendered(&app.router, &asset_id).await;
+    assert_eq!(detail["asset"]["status"], "ready");
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/source"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/plain; charset=utf-8"
+    );
+    let source = body_text(resp).await;
+    assert!(source.contains("\\documentclass[aspectratio=169]{beamer}"));
+    assert!(source.contains("\\begin{frame}{Einleitung}"));
+    assert!(source.contains("\\begin{frame}{Ausblick}"));
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/output"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/pdf"
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_outline_is_rejected_with_a_german_message() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/slides"),
+            json!({ "format": "pptx", "outline": { "title": "", "slides": [] } }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(resp).await["error"]["message"],
+        "Titel darf nicht leer sein."
+    );
+}
+
+#[tokio::test]
+async fn a_failing_office_engine_marks_the_version_failed_with_its_message() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    let router = with_office_engine(
+        &app,
+        Arc::new(FakeOfficeEngine::failing(
+            "officecli batch ist fehlgeschlagen",
+        )),
+    );
+
+    let resp = router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/slides"),
+            json!({ "format": "pptx", "outline": valid_outline() }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let detail = wait_until_rendered(&router, &asset_id).await;
+    assert_eq!(detail["asset"]["status"], "failed");
+    let error = detail["versions"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("Office-Fehler:"));
+    assert!(error.contains("officecli batch ist fehlgeschlagen"));
+}
+
+#[tokio::test]
+async fn a_missing_office_engine_reports_that_office_is_not_set_up() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    let router = with_office_engine(&app, Arc::new(FakeOfficeEngine::missing()));
+
+    let resp = router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/slides"),
+            json!({ "format": "pptx", "outline": valid_outline() }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let detail = wait_until_rendered(&router, &asset_id).await;
+    assert_eq!(detail["asset"]["status"], "failed");
+    assert_eq!(
+        detail["versions"][0]["error"],
+        "Office-Dateien sind nicht eingerichtet: Das Programm officecli wurde nicht gefunden."
+    );
+}
+
+#[tokio::test]
+async fn adding_a_pptx_version_also_renders_in_the_background() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/slides"),
+            json!({ "format": "pptx", "outline": valid_outline() }),
+        ))
+        .await
+        .unwrap();
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait_until_rendered(&app.router, &asset_id).await;
+
+    let mut updated_outline = valid_outline();
+    updated_outline["title"] = json!("Projektupdate v2");
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/assets/{asset_id}/versions"),
+            json!({ "outline": updated_outline, "note": "Korrektur" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let version = body_json(resp).await;
+    assert_eq!(version["version"], 2);
+    assert_eq!(version["note"], "Korrektur");
+
+    let detail = wait_until_rendered(&app.router, &asset_id).await;
+    assert_eq!(detail["asset"]["current_version"], 2);
+    assert_eq!(detail["asset"]["status"], "ready");
 }

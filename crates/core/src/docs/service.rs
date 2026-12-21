@@ -21,6 +21,7 @@ use crate::db::assets::{self, AssetRecord, AssetVersionRecord};
 use crate::db::sources as db_sources;
 use crate::db::DbError;
 use crate::docs::latex::RenderError as LatexRenderError;
+use crate::docs::outline::SlideOutline;
 use crate::docs::store;
 use crate::docs::typst::RenderError as TypstRenderError;
 use crate::state::AppState;
@@ -34,6 +35,8 @@ pub enum ServiceError {
     Db(#[from] DbError),
     #[error("filesystem error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
 }
 
 /// An asset together with the version just created for it.
@@ -101,7 +104,8 @@ async fn render_typst_version(
 
     match state.renderer.render(source, &files).await {
         Ok(output) => {
-            let output_rel = store::output_path(&asset.project_id, &asset.id, version.version);
+            let output_rel =
+                store::output_path(&asset.project_id, &asset.id, version.version, "pdf");
             let output_abs = state.files_dir.join(&output_rel);
             tokio::fs::write(&output_abs, &output.pdf).await?;
 
@@ -271,7 +275,7 @@ async fn render_latex_version(
         .await
         .map_err(|err: LatexRenderError| err.to_string())?;
 
-    let output_rel = store::output_path(&asset.project_id, &asset.id, version);
+    let output_rel = store::output_path(&asset.project_id, &asset.id, version, "pdf");
     let output_abs = state.files_dir.join(&output_rel);
     if let Some(parent) = output_abs.parent() {
         tokio::fs::create_dir_all(parent)
@@ -289,6 +293,160 @@ async fn render_latex_version(
         "ready",
         Some(&output_rel.to_string_lossy()),
         0,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Adds and renders (in the background) a new `.pptx` asset's first
+/// version, via the external `officecli` (see `docs::office`). Same
+/// shape as the LaTeX path: the version is created as `rendering` and
+/// the call returns immediately.
+pub async fn create_pptx_asset(
+    state: &AppState,
+    project_id: &str,
+    title: &str,
+    outline: &SlideOutline,
+    message_id: Option<&str>,
+) -> Result<AssetWithVersion, ServiceError> {
+    let asset = assets::create(&state.pool, project_id, "pptx", title).await?;
+    let version = start_pptx_version(state, &asset, outline, None, message_id).await?;
+    let asset = assets::get(&state.pool, &asset.id).await?;
+    Ok(AssetWithVersion { asset, version })
+}
+
+/// Adds and renders (in the background) a new version of an existing
+/// `.pptx` asset.
+pub async fn add_pptx_version(
+    state: &AppState,
+    asset_id: &str,
+    outline: &SlideOutline,
+    note: Option<&str>,
+    message_id: Option<&str>,
+) -> Result<AssetVersionRecord, ServiceError> {
+    let asset = assets::get(&state.pool, asset_id).await?;
+    start_pptx_version(state, &asset, outline, note, message_id).await
+}
+
+/// Allocates the next version and writes the outline (pretty-printed) to
+/// disk as its source, then spawns the actual `officecli` run in the
+/// background and returns the version immediately with status
+/// `rendering`.
+async fn start_pptx_version(
+    state: &AppState,
+    asset: &AssetRecord,
+    outline: &SlideOutline,
+    note: Option<&str>,
+    message_id: Option<&str>,
+) -> Result<AssetVersionRecord, ServiceError> {
+    let version = assets::add_version(&state.pool, &asset.id, None, note, message_id).await?;
+
+    let source_rel = store::source_path(&asset.project_id, &asset.id, version.version, "json");
+    let source_abs = state.files_dir.join(&source_rel);
+    if let Some(parent) = source_abs.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    let pretty = serde_json::to_string_pretty(outline)?;
+    tokio::fs::write(&source_abs, pretty).await?;
+    let version = assets::set_version_source_path(
+        &state.pool,
+        &asset.id,
+        version.version,
+        &source_rel.to_string_lossy(),
+    )
+    .await?;
+
+    spawn_office_render(
+        state.clone(),
+        asset.clone(),
+        version.version,
+        outline.clone(),
+    );
+
+    Ok(version)
+}
+
+/// Runs the actual `officecli` build on the background runtime, exactly
+/// like [`spawn_latex_render`]: whatever happens, the version is
+/// guaranteed to leave `rendering` behind.
+fn spawn_office_render(state: AppState, asset: AssetRecord, version: i64, outline: SlideOutline) {
+    tokio::spawn(async move {
+        let result = AssertUnwindSafe(render_pptx_version(&state, &asset, version, &outline))
+            .catch_unwind()
+            .await;
+
+        let message = match result {
+            Ok(Ok(())) => None,
+            Ok(Err(message)) => Some(message),
+            Err(_panic) => {
+                tracing::error!(asset_id = %asset.id, version, "Office render panicked");
+                Some("interner Fehler beim Rendern".to_string())
+            }
+        };
+
+        if let Some(message) = message {
+            tracing::error!(error = %message, asset_id = %asset.id, version, "Office render failed");
+            if let Err(err) = assets::set_version_result(
+                &state.pool,
+                &asset.id,
+                version,
+                "failed",
+                None,
+                0,
+                Some(&message),
+            )
+            .await
+            {
+                tracing::error!(error = %err, asset_id = %asset.id, version, "failed to record Office render failure");
+            }
+        }
+    });
+}
+
+/// Builds `outline` into a `.pptx` and, on success, writes the file and
+/// its SVG previews and records the version as `ready` itself.
+async fn render_pptx_version(
+    state: &AppState,
+    asset: &AssetRecord,
+    version: i64,
+    outline: &SlideOutline,
+) -> Result<(), String> {
+    let output = state
+        .office
+        .build_pptx(outline)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let output_rel = store::output_path(&asset.project_id, &asset.id, version, "pptx");
+    let output_abs = state.files_dir.join(&output_rel);
+    if let Some(parent) = output_abs.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    tokio::fs::write(&output_abs, &output.file)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    for (index, svg) in output.svg_pages.iter().enumerate() {
+        let page = (index + 1) as i64;
+        let preview_rel = store::preview_path(&asset.project_id, &asset.id, version, page);
+        let preview_abs = state.files_dir.join(&preview_rel);
+        tokio::fs::write(&preview_abs, svg)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+
+    assets::set_version_result(
+        &state.pool,
+        &asset.id,
+        version,
+        "ready",
+        Some(&output_rel.to_string_lossy()),
+        output.svg_pages.len() as i64,
         None,
     )
     .await

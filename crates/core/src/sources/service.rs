@@ -291,6 +291,10 @@ mod tests {
                 std::env::temp_dir(),
                 std::env::temp_dir(),
             )),
+            office: Arc::new(crate::docs::office::OfficeCliEngine::new(
+                None,
+                std::env::temp_dir(),
+            )),
         }
     }
 

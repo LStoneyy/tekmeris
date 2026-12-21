@@ -21,6 +21,10 @@ pub struct Config {
     /// used for LaTeX asset rendering. `None` falls back to searching the
     /// server process's `PATH` for `tectonic` at startup.
     pub tectonic_program: Option<PathBuf>,
+    /// Explicit path to the `officecli` binary (from `TEKMERIS_OFFICECLI`),
+    /// used for `.pptx` slide deck rendering. `None` falls back to
+    /// searching the server process's `PATH` for `officecli` at startup.
+    pub officecli_program: Option<PathBuf>,
 }
 
 impl Config {
@@ -50,6 +54,7 @@ mod tests {
             cors_origins: Vec::new(),
             local_models: true,
             tectonic_program: None,
+            officecli_program: None,
         };
         assert_eq!(
             cfg.db_path(),

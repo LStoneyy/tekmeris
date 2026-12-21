@@ -24,9 +24,11 @@ pub fn source_path(project_id: &str, asset_id: &str, version: i64, ext: &str) ->
     version_dir(project_id, asset_id, version).join(format!("source.{ext}"))
 }
 
-/// Path of a version's rendered PDF output.
-pub fn output_path(project_id: &str, asset_id: &str, version: i64) -> PathBuf {
-    version_dir(project_id, asset_id, version).join("output.pdf")
+/// Path of a version's rendered output file. `ext` is the output kind's
+/// file extension (`"pdf"` for Typst/LaTeX, `"pptx"` for an Office deck) -
+/// never user input, so still no path traversal surface.
+pub fn output_path(project_id: &str, asset_id: &str, version: i64, ext: &str) -> PathBuf {
+    version_dir(project_id, asset_id, version).join(format!("output.{ext}"))
 }
 
 /// Path of one (1-based) preview page's SVG.
@@ -56,8 +58,12 @@ mod tests {
             PathBuf::from("proj-1/assets/asset-1/v3/source.tex")
         );
         assert_eq!(
-            output_path("proj-1", "asset-1", 3),
+            output_path("proj-1", "asset-1", 3, "pdf"),
             PathBuf::from("proj-1/assets/asset-1/v3/output.pdf")
+        );
+        assert_eq!(
+            output_path("proj-1", "asset-1", 3, "pptx"),
+            PathBuf::from("proj-1/assets/asset-1/v3/output.pptx")
         );
         assert_eq!(
             preview_path("proj-1", "asset-1", 3, 1),

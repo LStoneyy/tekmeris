@@ -35,6 +35,7 @@ async fn build_state_with_remote_embedder(data_dir: &std::path::Path) -> AppStat
         cors_origins: Vec::new(),
         local_models: false,
         tectonic_program: None,
+        officecli_program: None,
     };
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");
@@ -71,6 +72,10 @@ async fn build_state_with_remote_embedder(data_dir: &std::path::Path) -> AppStat
         latex: Arc::new(tekmeris_core::docs::latex::TectonicEngine::new(
             None,
             std::env::temp_dir(),
+            std::env::temp_dir(),
+        )),
+        office: Arc::new(tekmeris_core::docs::office::OfficeCliEngine::new(
+            None,
             std::env::temp_dir(),
         )),
     }

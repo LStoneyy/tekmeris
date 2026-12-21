@@ -5,6 +5,7 @@ use tokio::net::TcpListener;
 use crate::config::Config;
 use crate::db::assets as db_assets;
 use crate::docs::latex::{locate_tectonic, LatexEngine, TectonicEngine};
+use crate::docs::office::{locate_officecli, OfficeCliEngine, OfficeEngine};
 use crate::llm::http_client;
 use crate::retrieval::{self, vector, Embedder, Reranker};
 use crate::sources::service::INTERRUPTED_MESSAGE;
@@ -138,6 +139,12 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         config.data_dir.join("tmp"),
     ));
 
+    let officecli_program = locate_officecli(config.officecli_program.clone());
+    let office: Arc<dyn OfficeEngine> = Arc::new(OfficeCliEngine::new(
+        officecli_program,
+        config.data_dir.join("tmp"),
+    ));
+
     let state = AppState {
         pool,
         token: config.token.clone(),
@@ -158,6 +165,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         renderer: Arc::new(crate::docs::typst::LocalTypstRenderer),
         latex,
+        office,
     };
 
     // Getting the embedder/reranker ready (loading local ONNX weights -

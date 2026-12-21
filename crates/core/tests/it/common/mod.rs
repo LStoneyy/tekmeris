@@ -4,6 +4,8 @@ use async_trait::async_trait;
 use axum::Router;
 use tekmeris_core::db;
 use tekmeris_core::docs::latex::{LatexEngine, LatexOutput, RenderError as LatexRenderError};
+use tekmeris_core::docs::office::{OfficeEngine, OfficeOutput};
+use tekmeris_core::docs::outline::SlideOutline;
 use tekmeris_core::llm::{LlmProvider, MockProvider};
 use tekmeris_core::retrieval::mock::{HashEmbedder, OverlapReranker};
 use tekmeris_core::retrieval::{vector, Embedder, Reranker, VectorIndexer};
@@ -86,6 +88,66 @@ impl LatexEngine for FakeLatexEngine {
     }
 }
 
+/// What a [`FakeOfficeEngine`] does for every `build_pptx` call.
+#[derive(Debug, Clone)]
+enum FakeOfficeOutcome {
+    /// A minimal but valid `.pptx` (the ZIP magic bytes) plus one fake
+    /// SVG page per slide (including the title slide), so callers that
+    /// only check for those signatures accept it.
+    Ready,
+    Failing(String),
+    Missing,
+}
+
+/// An `OfficeEngine` test double: never runs the real `officecli`, just
+/// returns whichever canned outcome the test configured. Defaults to
+/// [`FakeOfficeOutcome::Ready`] so most tests never have to think about it.
+pub struct FakeOfficeEngine {
+    outcome: FakeOfficeOutcome,
+}
+
+impl Default for FakeOfficeEngine {
+    fn default() -> Self {
+        Self {
+            outcome: FakeOfficeOutcome::Ready,
+        }
+    }
+}
+
+impl FakeOfficeEngine {
+    pub fn failing(message: impl Into<String>) -> Self {
+        Self {
+            outcome: FakeOfficeOutcome::Failing(message.into()),
+        }
+    }
+
+    pub fn missing() -> Self {
+        Self {
+            outcome: FakeOfficeOutcome::Missing,
+        }
+    }
+}
+
+#[async_trait]
+impl OfficeEngine for FakeOfficeEngine {
+    async fn build_pptx(&self, outline: &SlideOutline) -> Result<OfficeOutput, LatexRenderError> {
+        match &self.outcome {
+            FakeOfficeOutcome::Ready => Ok(OfficeOutput {
+                file: b"PK-fake-pptx-bytes".to_vec(),
+                svg_pages: (0..=outline.slides.len())
+                    .map(|_| "<svg>fake page</svg>".to_string())
+                    .collect(),
+            }),
+            FakeOfficeOutcome::Failing(message) => Err(LatexRenderError::Office(message.clone())),
+            FakeOfficeOutcome::Missing => Err(LatexRenderError::OfficeEngineMissing),
+        }
+    }
+
+    fn available(&self) -> bool {
+        !matches!(self.outcome, FakeOfficeOutcome::Missing)
+    }
+}
+
 /// Dimension the test suite's `HashEmbedder` uses. Small on purpose, the
 /// hashing scheme doesn't need anywhere near real embedding sizes.
 const TEST_EMBEDDING_DIM: usize = 32;
@@ -123,6 +185,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         cors_origins: cors_origins.iter().map(|s| s.to_string()).collect(),
         local_models: false,
         tectonic_program: None,
+        officecli_program: None,
     };
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");
@@ -168,6 +231,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         renderer: Arc::new(tekmeris_core::docs::typst::LocalTypstRenderer),
         latex: Arc::new(FakeLatexEngine::default()),
+        office: Arc::new(FakeOfficeEngine::default()),
     };
     let router = api::router(state.clone());
 
