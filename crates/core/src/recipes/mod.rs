@@ -8,12 +8,15 @@
 //! shared rather than duplicated.
 
 pub mod literature_review;
+pub mod slides_from_outline;
+pub mod thesis_scaffold;
 
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::harness::agent::TurnOutcome;
 use crate::harness::json_repair::extract_json;
 use crate::llm::probe::ModelCapabilities;
 use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role};
@@ -26,6 +29,63 @@ pub enum RecipeError {
     InvalidResponse(String),
     #[error("Datenbankfehler: {0}")]
     Db(#[from] crate::db::DbError),
+}
+
+/// Model's chat endpoint itself failed (connection refused, timeout, 5xx)
+/// rather than just answering with something that didn't parse. Shared
+/// across recipes so every "model unreachable" failure reads the same.
+pub(crate) const MODEL_UNREACHABLE: &str = "Das Modell ist nicht erreichbar.";
+
+/// A recipe's result: the same [`TurnOutcome`] shape a normal turn
+/// produces, plus the `(asset_id, version)` pairs of any document asset
+/// versions the recipe created, so the route can link them to the
+/// persisted assistant message once it exists.
+pub struct RecipeOutcome {
+    pub turn: TurnOutcome,
+    pub created_assets: Vec<(String, i64)>,
+}
+
+impl From<TurnOutcome> for RecipeOutcome {
+    fn from(turn: TurnOutcome) -> Self {
+        Self {
+            turn,
+            created_assets: Vec::new(),
+        }
+    }
+}
+
+/// Polls `asset_id`/`version` until it leaves `rendering` (LaTeX and
+/// `.pptx` versions both render in the background and start out that
+/// way), sleeping `interval` between checks, up to `deadline` in total.
+/// Returns `None` only if `cancel` fires mid-poll; a deadline hit
+/// returns whatever the last poll saw (normally still `rendering`).
+/// Shared by `thesis_scaffold` and `slides_from_outline`, the two
+/// recipes that set a document asset and then wait for it.
+pub(crate) async fn wait_for_asset_version(
+    state: &crate::state::AppState,
+    asset_id: &str,
+    version: i64,
+    interval: std::time::Duration,
+    deadline: std::time::Duration,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> Option<crate::db::assets::AssetVersionRecord> {
+    let deadline_at = tokio::time::Instant::now() + deadline;
+    loop {
+        let current = crate::db::assets::get_version(&state.pool, asset_id, version)
+            .await
+            .ok();
+        match &current {
+            Some(v) if v.status != "rendering" => return current,
+            _ => {}
+        }
+        if tokio::time::Instant::now() >= deadline_at {
+            return current;
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => return None,
+            _ = tokio::time::sleep(interval) => {}
+        }
+    }
 }
 
 /// How many times [`decide`] asks the model for a schema-matching JSON

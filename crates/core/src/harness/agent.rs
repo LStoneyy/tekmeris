@@ -111,6 +111,18 @@ pub enum AgentEvent {
         status: String,
         detail: Option<String>,
     },
+    /// A document asset version a recipe created, sent as soon as the
+    /// version exists (normally while it is still `rendering`). Mirrors
+    /// [`crate::api::messages::MessageAsset`], which is what a chat's
+    /// message list reports for the same version once it is linked to
+    /// the assistant message it belongs to.
+    Asset {
+        asset_id: String,
+        version: i64,
+        kind: String,
+        title: String,
+        status: String,
+    },
 }
 
 impl AgentEvent {
@@ -125,6 +137,7 @@ impl AgentEvent {
             AgentEvent::Verifying {} => "verifying",
             AgentEvent::Verification { .. } => "verification",
             AgentEvent::RecipeStep { .. } => "recipe_step",
+            AgentEvent::Asset { .. } => "asset",
         }
     }
 }

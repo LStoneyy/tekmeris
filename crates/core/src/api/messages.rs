@@ -13,8 +13,9 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use crate::api::util::{persist_assistant_message, persist_tool_runs, sse_event, RunningTurnGuard};
+use crate::db::assets as assets_db;
 use crate::db::messages::{self, MessageRecord};
-use crate::db::{chats, models, new_id, projects, providers, tool_runs as tool_runs_db};
+use crate::db::{chats, models, new_id, projects, providers, tool_runs as tool_runs_db, DbResult};
 use crate::error::{ApiError, ApiResult};
 use crate::harness::agent::{self, AgentEvent, FastModel, TurnDeps, TurnStatus};
 use crate::harness::budget::{select_history_window, Budget};
@@ -43,6 +44,23 @@ pub struct MessageResponse {
     pub citations: Option<Value>,
     pub model_id: Option<String>,
     pub created_at: String,
+    /// Document asset versions a recipe created for this message, if
+    /// any. Always empty for a message that didn't come out of a
+    /// document-producing recipe; filled in by [`attach_assets`].
+    pub assets: Vec<MessageAsset>,
+}
+
+/// One document asset version shown on the chat message that created
+/// it. Mirrors [`crate::harness::agent::AgentEvent::Asset`], which is
+/// what the SSE stream sends for the same version as soon as it exists,
+/// before the message itself is persisted.
+#[derive(Debug, Clone, Serialize)]
+pub struct MessageAsset {
+    pub asset_id: String,
+    pub version: i64,
+    pub kind: String,
+    pub title: String,
+    pub status: String,
 }
 
 impl From<MessageRecord> for MessageResponse {
@@ -57,8 +75,41 @@ impl From<MessageRecord> for MessageResponse {
             citations: r.citations,
             model_id: r.model_id,
             created_at: r.created_at,
+            assets: Vec::new(),
         }
     }
+}
+
+/// Fills in every response's `assets` field with one query for the
+/// whole slice, rather than one per message.
+pub(crate) async fn attach_assets(
+    pool: &SqlitePool,
+    responses: &mut [MessageResponse],
+) -> DbResult<()> {
+    let ids: Vec<String> = responses.iter().map(|m| m.id.clone()).collect();
+    let rows = assets_db::list_versions_for_messages(pool, &ids).await?;
+    let mut by_message: std::collections::HashMap<String, Vec<MessageAsset>> =
+        std::collections::HashMap::new();
+    for row in rows {
+        if let Some(message_id) = row.version.created_by_message_id.clone() {
+            by_message
+                .entry(message_id)
+                .or_default()
+                .push(MessageAsset {
+                    asset_id: row.version.asset_id,
+                    version: row.version.version,
+                    kind: row.kind,
+                    title: row.title,
+                    status: row.version.status,
+                });
+        }
+    }
+    for response in responses.iter_mut() {
+        if let Some(found) = by_message.remove(&response.id) {
+            response.assets = found;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,7 +152,9 @@ pub async fn list(
 ) -> ApiResult<Json<Vec<MessageResponse>>> {
     chats::get(&state.pool, &chat_id).await?;
     let records = messages::list_for_chat(&state.pool, &chat_id).await?;
-    Ok(Json(records.into_iter().map(Into::into).collect()))
+    let mut responses: Vec<MessageResponse> = records.into_iter().map(Into::into).collect();
+    attach_assets(&state.pool, &mut responses).await?;
+    Ok(Json(responses))
 }
 
 pub async fn tool_runs(

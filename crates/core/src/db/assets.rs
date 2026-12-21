@@ -278,6 +278,82 @@ pub async fn list_versions(pool: &SqlitePool, asset_id: &str) -> DbResult<Vec<As
         .collect()
 }
 
+/// Links a version to the assistant message that produced it. Recipes
+/// create a document asset before the assistant message exists (the
+/// message is only persisted once the whole recipe run has finished), so
+/// linking happens as this separate step right after persisting it,
+/// rather than at [`add_version`] time.
+pub async fn set_version_message(
+    pool: &SqlitePool,
+    asset_id: &str,
+    version: i64,
+    message_id: &str,
+) -> DbResult<AssetVersionRecord> {
+    let result = sqlx::query(
+        "UPDATE asset_versions SET created_by_message_id = ?1 WHERE asset_id = ?2 AND version = ?3",
+    )
+    .bind(message_id)
+    .bind(asset_id)
+    .bind(version)
+    .execute(pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(DbError::NotFound);
+    }
+    get_version(pool, asset_id, version).await
+}
+
+/// A version together with its asset's `kind`/`title`, enough to build
+/// one chat message's `assets` entry without a second lookup.
+#[derive(Debug, Clone)]
+pub struct AssetVersionWithAsset {
+    pub version: AssetVersionRecord,
+    pub kind: String,
+    pub title: String,
+}
+
+/// Every asset version created by any of `message_ids`, joined with its
+/// asset's `kind`/`title`. One query for a whole message list rather
+/// than one per message.
+pub async fn list_versions_for_messages(
+    pool: &SqlitePool,
+    message_ids: &[String],
+) -> DbResult<Vec<AssetVersionWithAsset>> {
+    if message_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = message_ids
+        .iter()
+        .map(|_| "?")
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT av.*, a.kind AS asset_kind, a.title AS asset_title
+         FROM asset_versions av
+         JOIN assets a ON a.id = av.asset_id
+         WHERE av.created_by_message_id IN ({placeholders})
+         ORDER BY av.created_at ASC"
+    );
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for id in message_ids {
+        query = query.bind(id);
+    }
+    let rows = query.fetch_all(pool).await?;
+    rows.into_iter()
+        .map(|row| {
+            let kind: String = row.try_get("asset_kind")?;
+            let title: String = row.try_get("asset_title")?;
+            let version = version_from_row(row)?;
+            Ok(AssetVersionWithAsset {
+                version,
+                kind,
+                title,
+            })
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(DbError::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

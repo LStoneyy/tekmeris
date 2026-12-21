@@ -74,6 +74,81 @@ pub fn thesis_scaffold_latex(
     )
 }
 
+/// A key is only ever used inside LaTeX commands (`\textcite{...}`,
+/// `\cite{...}`), never escaped, so it is restricted up front to the
+/// characters BibTeX citekeys actually use.
+fn is_valid_citekey(key: &str) -> bool {
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '.' | '-'))
+}
+
+/// Builds the detailed `thesis_scaffold` recipe's LaTeX source: same
+/// KOMA `scrartcl` shell as [`thesis_scaffold_latex`], but each section
+/// carries the model's planned content as an italic note, a
+/// `\textcite{...}` line per planned source key (invalid keys silently
+/// dropped), and a `% TODO` placeholder. `biblatex`, `\printbibliography`
+/// and `\nocite{*}` are only emitted when the project has at least one
+/// bibliography entry; an empty `refs.bib` would otherwise make the
+/// compile fail.
+pub fn thesis_scaffold_latex_detailed(
+    title: &str,
+    author: Option<&str>,
+    sections: &[(String, String, Vec<String>)],
+    has_bibliography: bool,
+    language_german: bool,
+) -> String {
+    let babel_lang = if language_german {
+        "ngerman"
+    } else {
+        "english"
+    };
+    let escaped_title = latex_escape(title);
+    let author_line = author
+        .map(|a| format!("\\author{{{}}}\n", latex_escape(a)))
+        .unwrap_or_default();
+
+    let mut body = String::new();
+    for (heading, summary, keys) in sections {
+        body.push_str(&format!(
+            "\\section{{{}}}\n\\textit{{Geplanter Inhalt: {}}}\n\n",
+            latex_escape(heading),
+            latex_escape(summary)
+        ));
+        for key in keys {
+            if is_valid_citekey(key) {
+                body.push_str(&format!("Zentrale Quelle: \\textcite{{{key}}}.\n\n"));
+            }
+        }
+        body.push_str("% TODO\n\n");
+    }
+
+    let bib_preamble = if has_bibliography {
+        "\\usepackage[backend=bibtex,style=authoryear]{biblatex}\n\\addbibresource{refs.bib}\n"
+    } else {
+        ""
+    };
+    let bib_body = if has_bibliography {
+        "\\nocite{*}\n\\printbibliography\n"
+    } else {
+        ""
+    };
+
+    format!(
+        "\\documentclass[a4paper,12pt]{{scrartcl}}\n\
+         \\usepackage[{babel_lang}]{{babel}}\n\
+         \\usepackage{{csquotes}}\n\
+         {bib_preamble}\
+         \\title{{{escaped_title}}}\n\
+         {author_line}\\begin{{document}}\n\
+         \\maketitle\n\
+         \\tableofcontents\n\
+         {body}{bib_body}\
+         \\end{{document}}\n"
+    )
+}
+
 /// Builds a Beamer slide deck (`aspectratio=169`) from `outline`: a title
 /// frame followed by one frame per slide - frame title, the key message
 /// (bold, if present), the bullets as an `itemize`, a small "Belege: ..."
@@ -190,6 +265,63 @@ mod tests {
     fn scaffold_escapes_user_supplied_text() {
         let doc = thesis_scaffold_latex("100% & Co_de", None, &[], true);
         assert!(doc.contains("\\title{100\\% \\& Co\\_de}"));
+    }
+
+    #[test]
+    fn detailed_scaffold_includes_summary_textcite_and_todo() {
+        let sections = vec![(
+            "Einleitung".to_string(),
+            "Führt ins Thema ein.".to_string(),
+            vec!["mueller2020klima".to_string()],
+        )];
+        let doc = thesis_scaffold_latex_detailed("Titel", None, &sections, true, true);
+        assert!(doc.contains("\\section{Einleitung}"));
+        assert!(doc.contains("\\textit{Geplanter Inhalt: Führt ins Thema ein.}"));
+        assert!(doc.contains("Zentrale Quelle: \\textcite{mueller2020klima}."));
+        assert!(doc.contains("% TODO"));
+    }
+
+    #[test]
+    fn detailed_scaffold_emits_nocite_and_biblatex_only_with_entries() {
+        let with_entries = thesis_scaffold_latex_detailed("Titel", None, &[], true, true);
+        assert!(with_entries.contains("\\nocite{*}"));
+        assert!(with_entries.contains("\\printbibliography"));
+        assert!(with_entries.contains("biblatex"));
+
+        let without_entries = thesis_scaffold_latex_detailed("Titel", None, &[], false, true);
+        assert!(!without_entries.contains("\\nocite{*}"));
+        assert!(!without_entries.contains("\\printbibliography"));
+        assert!(!without_entries.contains("biblatex"));
+        assert!(!without_entries.contains("\\addbibresource"));
+    }
+
+    #[test]
+    fn detailed_scaffold_drops_invalid_citekeys() {
+        let sections = vec![(
+            "Methodik".to_string(),
+            "Erklärt die Methode.".to_string(),
+            vec![
+                "valid-key_1.2:3".to_string(),
+                "invalid key!".to_string(),
+                "also/invalid".to_string(),
+            ],
+        )];
+        let doc = thesis_scaffold_latex_detailed("Titel", None, &sections, false, true);
+        assert!(doc.contains("\\textcite{valid-key_1.2:3}"));
+        assert!(!doc.contains("invalid key!"));
+        assert!(!doc.contains("also/invalid"));
+    }
+
+    #[test]
+    fn detailed_scaffold_escapes_heading_and_summary() {
+        let sections = vec![(
+            "100% Erfolg & Co".to_string(),
+            "Enthält % und _ Zeichen.".to_string(),
+            vec![],
+        )];
+        let doc = thesis_scaffold_latex_detailed("Titel", None, &sections, false, true);
+        assert!(doc.contains("\\section{100\\% Erfolg \\& Co}"));
+        assert!(doc.contains("Enthält \\% und \\_ Zeichen."));
     }
 
     #[test]

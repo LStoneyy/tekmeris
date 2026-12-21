@@ -111,6 +111,14 @@ pub fn router(state: AppState) -> Router {
             post(recipes::literature_review),
         )
         .route(
+            "/chats/{id}/recipes/thesis_scaffold",
+            post(recipes::thesis_scaffold),
+        )
+        .route(
+            "/chats/{id}/recipes/slides_from_outline",
+            post(recipes::slides_from_outline),
+        )
+        .route(
             "/projects/{id}/sources",
             get(sources::list_for_project)
                 .post(sources::create)
