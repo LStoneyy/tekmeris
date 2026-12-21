@@ -356,7 +356,7 @@
 		<p class="text-sm text-warning" role="alert">{loadError}</p>
 	{:else if detail}
 		<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-			<div class="min-w-0 flex-1">
+			<div class="min-w-[12rem] flex-1 basis-[16rem]">
 				{#if renaming}
 					<div class="flex items-center gap-1.5">
 						<Input
@@ -392,9 +392,10 @@
 					{assetKindLabel(detail.asset.kind)} · {assetStatusLabel(detail.asset.status)}
 				</p>
 			</div>
-			<div class="flex shrink-0 flex-wrap items-center gap-2">
+			<div class="flex max-w-full min-w-0 flex-wrap items-center gap-2">
 				<Select
 					aria-label="Version"
+					class="max-w-[20rem] truncate"
 					data-testid="document-version"
 					value={String(selectedVersion ?? '')}
 					onchange={(event: Event) => {
@@ -459,7 +460,7 @@
 						<iframe
 							src={outputUrl}
 							title={detail.asset.title}
-							class="h-[65vh] w-full rounded-md border border-border"
+							class="h-[min(65vh,calc(100dvh-21rem))] min-h-[14rem] w-full rounded-md border border-border"
 						></iframe>
 					{:else}
 						<p class="text-sm text-muted-foreground">Keine Ausgabedatei vorhanden.</p>
@@ -469,12 +470,12 @@
 						{#if previewError}
 							<p class="text-sm text-warning" role="alert">{previewError}</p>
 						{:else if previewUrl}
-							<div class="flex h-[65vh] w-full items-center justify-center overflow-hidden">
+							<div class="flex w-full items-center justify-center overflow-hidden">
 								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- object URL for a fetched blob, not a route -->
 								<img
 									src={previewUrl}
 									alt={detail.asset.title}
-									class="max-h-full max-w-full rounded-md border border-border bg-background object-contain"
+									class="max-h-[min(65vh,calc(100dvh-21rem))] min-h-0 max-w-full rounded-md border border-border bg-background object-contain"
 								/>
 							</div>
 						{/if}
