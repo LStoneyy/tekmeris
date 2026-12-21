@@ -731,6 +731,47 @@ fn verify_quotes(
     (out, unverified_total)
 }
 
+// --- step 7.5: belege (page-numbered evidence list) ------------------
+
+/// Sort key for a citation label: `S`-prefixed labels sort numerically
+/// (`S2` before `S10`), anything else falls back to lexical order after
+/// every numeric label.
+fn label_sort_key(label: &str) -> (u64, &str) {
+    match label.strip_prefix('S').and_then(|n| n.parse::<u64>().ok()) {
+        Some(n) => (n, ""),
+        None => (u64::MAX, label),
+    }
+}
+
+/// Builds the deterministic `## Belege` section: one line per citation
+/// label actually used in `text`, in label order, each with its source
+/// title (truncated to 80 characters) and page - `, S. <page>` is
+/// omitted when the cited chunk has no page. Appended after quote
+/// verification and before the bibliography so every citation the
+/// answer relies on also carries a page number, per the acceptance
+/// criterion that quotes come with page numbers.
+fn build_belege_section(text: &str, entries_by_label: &HashMap<String, CitationEntry>) -> String {
+    let mut seen = HashSet::new();
+    let mut labels: Vec<String> = extract_labels(text)
+        .into_iter()
+        .filter(|l| seen.insert(l.clone()))
+        .collect();
+    labels.sort_by(|a, b| label_sort_key(a).cmp(&label_sort_key(b)));
+
+    let mut out = String::from("\n\n## Belege\n\n");
+    for label in &labels {
+        let Some(entry) = entries_by_label.get(label) else {
+            continue;
+        };
+        let title = truncate_chars(&entry.source_title, 80);
+        match entry.page_from {
+            Some(page) => out.push_str(&format!("- [{label}] {title}, S. {page}\n")),
+            None => out.push_str(&format!("- [{label}] {title}\n")),
+        }
+    }
+    out
+}
+
 // --- the recipe itself -----------------------------------------------------
 
 /// Builds a "nothing found" answer. Used when no candidate at all turns
@@ -940,41 +981,84 @@ pub async fn run(
 
     // Step 4: import
     emit(&events, 3, "running", Some(STEP_LABELS[3].to_string())).await;
-    let mut imported: Vec<(SourceRecord, &Candidate)> = Vec::new();
-    let mut import_failures: Vec<String> = Vec::new();
-    for &idx in &selected_idx {
-        let candidate = &candidates[idx];
-        match import_candidate(&state, &project.id, candidate, zotero_client.as_deref()).await {
-            Ok(source) => imported.push((source, candidate)),
-            Err(err) => import_failures.push(format!("{}: {err}", candidate.record.title)),
-        }
-    }
 
+    // Candidates the model didn't select, in their existing ranking
+    // order but with open-access-PDF candidates moved first (stable
+    // sort, so ties keep their relative order): the refill pool a
+    // failed or empty-text import draws its next-best replacement from.
+    let selected_set: HashSet<usize> = selected_idx.iter().copied().collect();
+    let mut refill_pool: Vec<usize> = (0..candidates.len())
+        .filter(|i| !selected_set.contains(i))
+        .collect();
+    refill_pool.sort_by_key(|&i| !candidates[i].has_pdf);
+    let mut refill_pool = refill_pool.into_iter();
+
+    let max_attempts = max_sources.saturating_mul(2);
+    let mut to_try: Vec<usize> = selected_idx.clone();
+    let mut attempts = 0usize;
+    let mut refilled_count = 0usize;
+    let mut import_failures: Vec<String> = Vec::new();
     let mut ready: Vec<SourceRecord> = Vec::new();
     let mut full_text_count = 0usize;
-    for (source, candidate) in &imported {
+
+    let mut pos = 0usize;
+    while pos < to_try.len() && attempts < max_attempts && ready.len() < max_sources {
         if cancel.is_cancelled() {
             return cancelled_outcome(&citations.into_inner());
         }
-        let mut waited = wait_for_source(&state, source, &cancel).await;
-        if waited.status == "failed" && waited.kind == "pdf" {
-            fall_back_to_abstract(&state, &waited, &candidate.record).await;
-            waited = db_sources::get(&state.pool, &waited.id)
-                .await
-                .unwrap_or(waited);
-        } else if waited.kind == "pdf" && waited.status == "ready" {
-            full_text_count += 1;
+        let idx = to_try[pos];
+        pos += 1;
+        attempts += 1;
+        let candidate = &candidates[idx];
+        let mut usable = false;
+        match import_candidate(&state, &project.id, candidate, zotero_client.as_deref()).await {
+            Ok(source) => {
+                let mut waited = wait_for_source(&state, &source, &cancel).await;
+                if cancel.is_cancelled() {
+                    return cancelled_outcome(&citations.into_inner());
+                }
+                if waited.status == "failed" && waited.kind == "pdf" {
+                    fall_back_to_abstract(&state, &waited, &candidate.record).await;
+                    waited = db_sources::get(&state.pool, &waited.id)
+                        .await
+                        .unwrap_or(waited);
+                } else if waited.kind == "pdf" && waited.status == "ready" {
+                    full_text_count += 1;
+                }
+                if waited.status == "ready" {
+                    usable = true;
+                    ready.push(waited);
+                } else {
+                    import_failures.push(format!(
+                        "{}: Quelle konnte nicht aufbereitet werden",
+                        candidate.record.title
+                    ));
+                }
+            }
+            Err(err) => {
+                import_failures.push(format!("{}: {err}", candidate.record.title));
+            }
         }
-        ready.push(waited);
+        if !usable {
+            if let Some(next_idx) = refill_pool.next() {
+                to_try.push(next_idx);
+                refilled_count += 1;
+            }
+        }
     }
     emit(
         &events,
         3,
         "done",
         Some(format!(
-            "{} Quellen importiert ({} mit Volltext){}",
+            "{} Quellen importiert ({} mit Volltext){}{}",
             ready.len(),
             full_text_count,
+            if refilled_count > 0 {
+                format!(", {refilled_count} nachgefüllt")
+            } else {
+                String::new()
+            },
             if import_failures.is_empty() {
                 String::new()
             } else {
@@ -1283,7 +1367,8 @@ pub async fn run(
     for source in cited_sources.iter().filter(|s| !covered.contains(&s.id)) {
         lit_block.push_str(&format!("- {}\n", source.title));
     }
-    let final_content = format!("{checked_text}{lit_block}");
+    let belege_block = build_belege_section(&checked_text, &entries_by_label);
+    let final_content = format!("{checked_text}{belege_block}{lit_block}");
     emit(&events, 7, "done", None).await;
 
     let registry = citations.into_inner();
@@ -1473,6 +1558,90 @@ mod tests {
         let (out, unverified) = verify_quotes(text, &entries, &chunks);
         assert_eq!(unverified, 0);
         assert_eq!(out, text);
+    }
+
+    fn entry_with_page(label: &str, title: &str, page: Option<i64>) -> CitationEntry {
+        CitationEntry {
+            label: label.to_string(),
+            chunk_id: format!("chunk-{label}"),
+            source_id: format!("src-{label}"),
+            source_title: title.to_string(),
+            source_kind: "pdf".to_string(),
+            page_from: page,
+            page_to: page,
+            section: None,
+            url: None,
+        }
+    }
+
+    #[test]
+    fn belege_section_lists_used_labels_in_label_order_with_page() {
+        let mut entries = HashMap::new();
+        entries.insert(
+            "S1".to_string(),
+            entry_with_page("S1", "Erste Quelle", Some(5)),
+        );
+        entries.insert(
+            "S3".to_string(),
+            entry_with_page("S3", "Dritte Quelle", Some(12)),
+        );
+        // [S3] appears first in the text but must still come after [S1]
+        // in the Belege list, which is sorted by label, not appearance.
+        let text = "Ein Satz [S3]. Noch einer [S1].";
+        let out = build_belege_section(text, &entries);
+        let s1_pos = out.find("[S1]").unwrap();
+        let s3_pos = out.find("[S3]").unwrap();
+        assert!(s1_pos < s3_pos, "out was: {out}");
+        assert!(out.contains("- [S1] Erste Quelle, S. 5"), "out was: {out}");
+        assert!(
+            out.contains("- [S3] Dritte Quelle, S. 12"),
+            "out was: {out}"
+        );
+    }
+
+    #[test]
+    fn belege_section_omits_the_page_when_the_chunk_has_none() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry_with_page("S1", "Ohne Seite", None));
+        let out = build_belege_section("Text [S1].", &entries);
+        assert!(out.contains("- [S1] Ohne Seite\n"), "out was: {out}");
+        assert!(!out.contains(", S."), "out was: {out}");
+    }
+
+    #[test]
+    fn belege_section_deduplicates_a_label_cited_more_than_once() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry_with_page("S1", "Quelle", Some(1)));
+        let out = build_belege_section("Satz eins [S1]. Satz zwei [S1].", &entries);
+        assert_eq!(out.matches("[S1]").count(), 1, "out was: {out}");
+    }
+
+    #[test]
+    fn belege_section_truncates_a_long_title_to_eighty_characters() {
+        let mut entries = HashMap::new();
+        let long_title = "X".repeat(120);
+        entries.insert(
+            "S1".to_string(),
+            entry_with_page("S1", &long_title, Some(1)),
+        );
+        let out = build_belege_section("Text [S1].", &entries);
+        let line = out.lines().find(|l| l.starts_with("- [S1]")).unwrap();
+        // "- [S1] " + 80 chars + "…" + ", S. 1"
+        assert!(line.contains('…'), "line was: {line}");
+        assert!(!line.contains(&"X".repeat(100)), "line was: {line}");
+    }
+
+    #[test]
+    fn belege_section_skips_labels_unused_in_the_text() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry_with_page("S1", "Zitiert", Some(1)));
+        entries.insert(
+            "S2".to_string(),
+            entry_with_page("S2", "Nicht zitiert", Some(2)),
+        );
+        let out = build_belege_section("Nur [S1] kommt vor.", &entries);
+        assert!(out.contains("S1"));
+        assert!(!out.contains("S2"));
     }
 
     fn candidate(title: &str, abstract_text: Option<&str>) -> Candidate {

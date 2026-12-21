@@ -317,6 +317,15 @@ async fn full_literature_review_flow_cites_imports_and_marks_an_invented_quote()
         "invented quote must lose its quotation marks: {content}"
     );
     assert!(content.contains("## Literatur"), "content was: {content}");
+    assert!(content.contains("## Belege"), "content was: {content}");
+    assert!(
+        content.find("## Belege").unwrap() < content.find("## Literatur").unwrap(),
+        "content was: {content}"
+    );
+    assert!(
+        content.contains("- [S1]") && content.contains(", S. 3"),
+        "Belege entry with page missing from: {content}"
+    );
     assert!(
         content.contains("Doe") || content.contains("Lindenau"),
         "bibliography entry missing from: {content}"
@@ -368,6 +377,145 @@ async fn full_literature_review_flow_cites_imports_and_marks_an_invented_quote()
     assert_eq!(sources.len(), 1);
     assert_eq!(sources[0]["kind"], "pdf");
     assert_eq!(sources[0]["status"], "ready");
+}
+
+#[tokio::test]
+async fn a_failed_pdf_import_is_refilled_from_the_next_relevant_candidate() {
+    let app = build(None).await;
+    let (project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+    settings::set(&app.state.pool, "verification.enabled", &json!(false))
+        .await
+        .unwrap();
+
+    let pdf_server = pdf_mock_server().await;
+    // A second, "broken" download at the same mock server: looks like a
+    // PDF link but isn't valid PDF bytes, so the import fails the same
+    // way the real-world "die heruntergeladene Datei war kein PDF" case
+    // does.
+    Mock::given(method("GET"))
+        .and(path("/files/broken.pdf"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(b"not a pdf".to_vec())
+                .insert_header("content-type", "application/pdf"),
+        )
+        .mount(&pdf_server)
+        .await;
+
+    let openalex = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/works"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [
+                {
+                    "title": "Höchsttemperatur und Wärmeinsel in Lindenau, Teil 1",
+                    "doi": "https://doi.org/10.1/broken",
+                    "publication_year": 2021,
+                    "type": "report",
+                    "authorships": [{"author": {"display_name": "Erika Fehl"}}],
+                    "best_oa_location": { "pdf_url": format!("{}/files/broken.pdf", pdf_server.uri()) }
+                },
+                {
+                    "title": "Höchsttemperatur und Wärmeinsel in Lindenau, Teil 2",
+                    "doi": "https://doi.org/10.1/stadtklima-refill",
+                    "publication_year": 2022,
+                    "type": "report",
+                    "authorships": [{"author": {"display_name": "Jane Doe"}}],
+                    "best_oa_location": { "pdf_url": format!("{}/files/stadtklima.pdf", pdf_server.uri()) }
+                }
+            ]
+        })))
+        .mount(&openalex)
+        .await;
+
+    let crossref = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/works"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty_crossref_body()))
+        .mount(&crossref)
+        .await;
+    let semantic_scholar = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/graph/v1/paper/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+        .mount(&semantic_scholar)
+        .await;
+
+    let router = with_recipe_overrides(
+        &app,
+        LiteratureBaseUrls {
+            openalex: openalex.uri(),
+            crossref: crossref.uri(),
+            semantic_scholar: semantic_scholar.uri(),
+            unpaywall: "http://127.0.0.1:1".to_string(),
+        },
+    );
+
+    app.mock.push_response(ChatResponse {
+        content: r#"{"queries": ["Wärmeinsel Lindenau"]}"#.to_string(),
+        ..Default::default()
+    });
+    // Only the first (broken) candidate is selected by the model; the
+    // second one must come in through the refill, not the selection.
+    app.mock.push_response(ChatResponse {
+        content: r#"{"selected": [1], "reason": "einzige passende Quelle"}"#.to_string(),
+        ..Default::default()
+    });
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta("Kein Zitat hier.".to_string())),
+        Ok(StreamEvent::Done {
+            finish_reason: Some("stop".into()),
+            usage: None,
+        }),
+    ]);
+
+    let resp = router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/recipes/literature_review"),
+            json!({ "topic": TOPIC, "use_zotero": false }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let text = body_text(resp).await;
+    let events = parse_sse(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names.last(), Some(&"done"));
+
+    let import_detail = events
+        .iter()
+        .find(|(n, p)| n == "recipe_step" && p["index"] == 3 && p["status"] == "done")
+        .map(|(_, p)| p["detail"].as_str().unwrap_or("").to_string())
+        .unwrap_or_default();
+    assert!(
+        import_detail.contains("nachgefüllt"),
+        "import step detail was: {import_detail}"
+    );
+    assert!(
+        import_detail.contains("fehlgeschlagen"),
+        "import step detail was: {import_detail}"
+    );
+
+    // The broken candidate never produced a usable source; the refilled
+    // replacement did.
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/projects/{project_id}/sources")))
+        .await
+        .unwrap();
+    let sources = body_json(resp).await;
+    let sources = sources.as_array().unwrap();
+    assert_eq!(sources.len(), 1, "sources were: {sources:?}");
+    assert_eq!(sources[0]["kind"], "pdf");
+    assert_eq!(sources[0]["status"], "ready");
+    assert_eq!(
+        sources[0]["title"],
+        "Höchsttemperatur und Wärmeinsel in Lindenau, Teil 2"
+    );
 }
 
 #[tokio::test]
