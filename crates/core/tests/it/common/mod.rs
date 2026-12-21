@@ -16,7 +16,6 @@ const TEST_EMBEDDING_DIM: usize = 32;
 /// A router + state wired to a temp-directory SQLite db and a shared
 /// `MockProvider` the tests can script directly, regardless of what `kind`
 /// a provider fixture row declares.
-#[allow(dead_code)]
 pub struct TestApp {
     pub router: Router,
     pub state: AppState,
@@ -24,19 +23,16 @@ pub struct TestApp {
     _tmp: tempfile::TempDir,
 }
 
-#[allow(dead_code)]
 pub async fn build(token: Option<&str>) -> TestApp {
     build_with_cors(token, &[]).await
 }
 
-#[allow(dead_code)]
 pub async fn build_with_cors(token: Option<&str>, cors_origins: &[&str]) -> TestApp {
     build_inner(token, cors_origins, true).await
 }
 
 /// Like `build`, but with no embedder/reranker at all, so search degrades
 /// to FTS-only exactly as it does outside the `local-embeddings` feature.
-#[allow(dead_code)]
 pub async fn build_without_embedder(token: Option<&str>) -> TestApp {
     build_inner(token, &[], false).await
 }
@@ -104,19 +100,16 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
     }
 }
 
-#[allow(dead_code)]
 pub async fn body_bytes(resp: axum::response::Response) -> bytes::Bytes {
     use http_body_util::BodyExt;
     resp.into_body().collect().await.unwrap().to_bytes()
 }
 
-#[allow(dead_code)]
 pub async fn body_json(resp: axum::response::Response) -> serde_json::Value {
     let bytes = body_bytes(resp).await;
     serde_json::from_slice(&bytes).unwrap()
 }
 
-#[allow(dead_code)]
 pub async fn body_text(resp: axum::response::Response) -> String {
     let bytes = body_bytes(resp).await;
     String::from_utf8(bytes.to_vec()).unwrap()
