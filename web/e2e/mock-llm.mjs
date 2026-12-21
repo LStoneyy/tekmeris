@@ -257,6 +257,49 @@ function offersTool(body, name) {
 	return Array.isArray(body.tools) && body.tools.some((t) => t?.function?.name === name);
 }
 
+// The flashcard-generation endpoint sends its own user prompt (see
+// `generate_flashcards` in the Rust core), distinct from the summary and
+// quiz prompts that share the very same system message. It also sets a
+// `response_format` (since the mock reports the `json_schema` capability),
+// so this check has to run before the generic `response_format` branch
+// below, which would otherwise answer with an unrelated `{"ok": true}`.
+function isFlashcardGenerationRequest(messages) {
+	return (messages ?? []).some(
+		(message) =>
+			typeof message.content === 'string' && message.content.includes('Lernkarten (Frage/Antwort)')
+	);
+}
+
+// Picks the first excerpt label (`[A1] …`) out of the `<quellenausschnitte>`
+// block the prompt wraps the source chunks in, and quotes a few of its own
+// words back so the core's `quote_in_chunk` check (which requires the quote
+// to actually occur in that chunk) passes.
+function flashcardGenerationResponse(messages) {
+	const text = (messages ?? [])
+		.map((message) => (typeof message.content === 'string' ? message.content : ''))
+		.join('\n');
+	const match = text.match(/\[(A\d+)\]\s*([^\n]+)/);
+	const label = match ? match[1] : 'A1';
+	const quote = (match ? match[2] : 'Lerninhalt der Quelle')
+		.split(/\s+/)
+		.filter(Boolean)
+		.slice(0, 6)
+		.join(' ');
+	const cards = [
+		{ front: 'Worum geht es in der Quelle?', back: 'Siehe Fundstelle.', ref: label, quote }
+	];
+	return {
+		id: 'mock-flashcards',
+		choices: [
+			{
+				index: 0,
+				message: { role: 'assistant', content: JSON.stringify(cards) },
+				finish_reason: 'stop'
+			}
+		]
+	};
+}
+
 const server = http.createServer(async (req, res) => {
 	if (req.method === 'GET' && req.url === '/v1/models') {
 		const body = JSON.stringify({
@@ -327,6 +370,12 @@ const server = http.createServer(async (req, res) => {
 		const hasToolResult = (body.messages ?? []).some((m) => m.role === 'tool');
 		if (offersTool(body, 'web_search') && userText.includes('WEBSUCHE') && !hasToolResult) {
 			await streamToolCall(res, 'web_search', { query: userText });
+			return;
+		}
+
+		if (isFlashcardGenerationRequest(body.messages)) {
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(flashcardGenerationResponse(body.messages)));
 			return;
 		}
 

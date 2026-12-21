@@ -15,10 +15,12 @@
 	import Dialog from '#lib/components/ui/Dialog.svelte';
 	import PassageViewer from './PassageViewer.svelte';
 	import LiteratureDialog from '#lib/components/literature/LiteratureDialog.svelte';
+	import LearningDialog from '#lib/components/learning/LearningDialog.svelte';
 
 	let { store, projectId }: { store: SourcesStore; projectId: string | null } = $props();
 
 	let literatureOpen = $state(false);
+	let learningOpen = $state(false);
 
 	let fileInput: HTMLInputElement | undefined = $state();
 	let dragOver = $state(false);
@@ -148,13 +150,22 @@
 			Quellen <span class="text-muted-foreground">({store.sources.length})</span>
 		</h2>
 		{#if projectId}
-			<Button
-				variant="secondary"
-				onclick={() => (literatureOpen = true)}
-				data-testid="literature-open"
-			>
-				Literatur suchen
-			</Button>
+			<div class="flex gap-2">
+				<Button
+					variant="secondary"
+					onclick={() => (literatureOpen = true)}
+					data-testid="literature-open"
+				>
+					Literatur suchen
+				</Button>
+				<Button
+					variant="secondary"
+					onclick={() => (learningOpen = true)}
+					data-testid="open-learning"
+				>
+					Lernen
+				</Button>
+			</div>
 		{/if}
 	</div>
 
@@ -316,4 +327,5 @@
 		{projectId}
 		onimported={() => void store.refresh()}
 	/>
+	<LearningDialog bind:open={learningOpen} {projectId} sources={store.sources} />
 {/if}
