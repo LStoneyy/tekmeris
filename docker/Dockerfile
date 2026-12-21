@@ -25,12 +25,14 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/core/Cargo.toml crates/core/Cargo.toml
 COPY crates/server/Cargo.toml crates/server/Cargo.toml
+COPY crates/eval/Cargo.toml crates/eval/Cargo.toml
 COPY app/src-tauri/Cargo.toml app/src-tauri/Cargo.toml
 
 COPY crates/core/src crates/core/src
 COPY crates/core/build.rs crates/core/build.rs
 COPY crates/core/migrations crates/core/migrations
 COPY crates/server/src crates/server/src
+COPY crates/eval/src crates/eval/src
 COPY app/src-tauri/build.rs app/src-tauri/build.rs
 COPY app/src-tauri/src app/src-tauri/src
 
