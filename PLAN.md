@@ -73,7 +73,7 @@ Stand: 2026-12-20
 | Frontend | SvelteKit (adapter-static), TypeScript, Tailwind, shadcn-svelte | Der Build wird per `rust-embed` in die Binärdatei eingebettet |
 | Datenbank | SQLite über `sqlx` (WAL), FTS5 | Migrationen mit `sqlx migrate` |
 | Vektorsuche | `sqlite-vec` | Hybrid-Suche: FTS5 (BM25) + Vektor, Fusion per RRF, danach Reranker |
-| Embeddings und Reranker | `fastembed` (ONNX, lokal) | Mehrsprachiges Modell (multilingual-e5 oder bge-m3), Reranker bge-reranker-v2-m3; konfigurierbar |
+| Embeddings | Externer OpenAI-kompatibler Dienst (`/v1/embeddings`) | Mehrsprachiges Modell, empfohlen bge-m3; ohne Dienst reine Volltextsuche. `fastembed` (ONNX) mit Reranker nur noch als Bauoption `local-embeddings` |
 | LLM-Client | Eigener dünner OpenAI-kompatibler Client (reqwest), optional `rig` | Muss Tool-Calling, `response_format`/JSON-Schema und Streaming können; Ollama zusätzlich über die native API (`format`, `num_ctx`) |
 | Tool-Protokoll | MCP über `rmcp` | Für externe Werkzeuge (Docling, OfficeCLI, später E-Rechnung) |
 | Satz | Tectonic (LaTeX, Hauptformat), Typst über `typst-as-lib` | Typst liefert schnelle SVG/PDF-Vorschau; Tectonic erzeugt PDF; biber für biblatex mitliefern |
@@ -213,7 +213,7 @@ Jede Phase endet mit einem prüfbaren Ergebnis. Die Phasen in Reihenfolge abarbe
 ### Phase 2 – Quellen und Belege
 
 - [x] Upload (PDF, DOCX, Markdown, TXT) und Ingest über Docling (URL konfigurierbar), Fallback auf einfache Textextraktion
-- [x] Chunking mit Seitenbezug, Embeddings (fastembed), FTS5 + sqlite-vec, Hybrid-Suche mit RRF, Reranker
+- [x] Chunking mit Seitenbezug, Embeddings (externer Dienst, fastembed als Bauoption), FTS5 + sqlite-vec, Hybrid-Suche mit RRF, Reranker
 - [x] Such-Adapter (`SearchProvider`) mit SearXNG und Brave, `web_fetch` mit Readability, Webseiten als Quelle speichern
 - [x] Harness: Modi, Tool-Registry, Agent-Loop, JSON-Schema-Erzwingung, Tool-Call-Fallback
 - [x] Belege per ID, `citations` in der API, Zitatmarker in der UI, Quellpanel mit markierter Passage
@@ -225,10 +225,10 @@ Jede Phase endet mit einem prüfbaren Ergebnis. Die Phasen in Reihenfolge abarbe
 
 ### Phase 3 – Literatur und Lernen
 
-- [ ] `ZoteroClient` (lokale API + Better BibTeX; Web-API), Bibliothek durchsuchen, Einträge und PDFs als Quellen übernehmen
-- [ ] `literature_search` über OpenAlex, Crossref und Semantic Scholar, Open-Access-PDFs über Unpaywall, Duplikaterkennung über DOI
-- [ ] Rezept `literature_review`: Suchanfragen erzeugen → Treffer → Auswahl → Ingest → Antwort mit wörtlichen Zitaten und Seitenzahl → Literaturverzeichnis im Projektstil
-- [ ] Hayagriva für formatierte Verzeichnisse, `.bib`-Export
+- [x] `ZoteroClient` (lokale API + Better BibTeX; Web-API), Bibliothek durchsuchen, Einträge und PDFs als Quellen übernehmen
+- [x] `literature_search` über OpenAlex, Crossref und Semantic Scholar, Open-Access-PDFs über Unpaywall, Duplikaterkennung über DOI
+- [x] Rezept `literature_review`: Suchanfragen erzeugen → Treffer → Auswahl → Ingest → Antwort mit wörtlichen Zitaten und Seitenzahl → Literaturverzeichnis im Projektstil
+- [x] Hayagriva für formatierte Verzeichnisse, `.bib`-Export
 - [ ] Lernfunktionen: Zusammenfassung je Quelle oder Kapitel, Notizen, Quiz, Karteikarten mit FSRS-Planung, alle mit `source_refs`
 
 **Fertig, wenn:** Eine Recherche zu einem Beispielthema liefert mindestens 5 relevante Quellen (aus Zotero oder OpenAlex) und eine Antwort mit wörtlichen Zitaten, Seitenzahlen und einem korrekt formatierten Literaturverzeichnis.
