@@ -12,6 +12,7 @@ use crate::retrieval::{Embedder, Reranker};
 use crate::sources::{ChunkIndexer, DocumentIngestor};
 use crate::tools::ToolRegistry;
 use crate::web::SearchProvider;
+use crate::zotero::ZoteroClient;
 
 /// Builds an `Arc<dyn LlmProvider>` for a stored provider row. Kept
 /// pluggable so API/integration tests can inject a `MockProvider`
@@ -48,6 +49,10 @@ pub struct AppState {
     /// Test-only override for the literature provider/Unpaywall base
     /// URLs, used instead of the real services. `None` outside tests.
     pub literature_override: Option<LiteratureBaseUrls>,
+    /// Test-only override for the Zotero client, used instead of looking
+    /// `zotero.*` settings up and building a real `LocalZotero`/
+    /// `WebZotero`. `None` outside tests.
+    pub zotero_override: Option<Arc<dyn ZoteroClient>>,
     /// Every tool the agent loop can hand to the model.
     pub tools: Arc<ToolRegistry>,
     /// The agent turn currently running for a chat, keyed by chat id, so

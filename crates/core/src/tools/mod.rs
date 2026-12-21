@@ -9,6 +9,9 @@ pub mod registry;
 pub mod search_sources;
 pub mod web_fetch;
 pub mod web_search;
+pub mod zotero_get_item;
+pub mod zotero_get_pdf;
+pub mod zotero_search;
 
 pub use registry::{ToolExecution, ToolRegistry};
 

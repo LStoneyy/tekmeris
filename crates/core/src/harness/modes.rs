@@ -110,12 +110,25 @@ const RESEARCH_TOOLS: &[&str] = &[
     "web_fetch",
     "literature_search",
     "fetch_open_access_pdf",
+    "zotero_search",
+    "zotero_get_item",
+    "zotero_get_pdf",
 ];
 const LEGAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
 const INVOICE_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
 const GENERAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
-const LEARN_TOOLS: &[&str] = &["search_sources"];
-const WRITE_TOOLS: &[&str] = &["search_sources"];
+const LEARN_TOOLS: &[&str] = &[
+    "search_sources",
+    "zotero_search",
+    "zotero_get_item",
+    "zotero_get_pdf",
+];
+const WRITE_TOOLS: &[&str] = &[
+    "search_sources",
+    "zotero_search",
+    "zotero_get_item",
+    "zotero_get_pdf",
+];
 
 /// Looks up the fixed spec for `mode`. Mode specs are static data, not
 /// user-configurable, so this never fails.
@@ -234,7 +247,10 @@ mod tests {
                 "web_search",
                 "web_fetch",
                 "literature_search",
-                "fetch_open_access_pdf"
+                "fetch_open_access_pdf",
+                "zotero_search",
+                "zotero_get_item",
+                "zotero_get_pdf",
             ]
         );
         assert_eq!(
@@ -245,8 +261,24 @@ mod tests {
             spec(Mode::General).tools,
             &["search_sources", "web_search", "web_fetch"]
         );
-        assert_eq!(spec(Mode::Learn).tools, &["search_sources"]);
-        assert_eq!(spec(Mode::Write).tools, &["search_sources"]);
+        assert_eq!(
+            spec(Mode::Learn).tools,
+            &[
+                "search_sources",
+                "zotero_search",
+                "zotero_get_item",
+                "zotero_get_pdf"
+            ]
+        );
+        assert_eq!(
+            spec(Mode::Write).tools,
+            &[
+                "search_sources",
+                "zotero_search",
+                "zotero_get_item",
+                "zotero_get_pdf"
+            ]
+        );
     }
 
     #[test]

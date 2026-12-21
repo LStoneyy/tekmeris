@@ -171,6 +171,40 @@ pub async fn find_source_by_doi(
     row.map(from_row).transpose().map_err(DbError::from)
 }
 
+/// Finds a source in `project_id` with this exact Zotero item key, so
+/// importing the same Zotero item twice returns the existing source
+/// instead of creating a duplicate.
+pub async fn find_source_by_zotero_key(
+    pool: &SqlitePool,
+    project_id: &str,
+    zotero_key: &str,
+) -> DbResult<Option<SourceRecord>> {
+    let row =
+        sqlx::query("SELECT * FROM sources WHERE project_id = ?1 AND zotero_key = ?2 LIMIT 1")
+            .bind(project_id)
+            .bind(zotero_key)
+            .fetch_optional(pool)
+            .await?;
+    row.map(from_row).transpose().map_err(DbError::from)
+}
+
+/// Sets the Zotero item key and (optionally) the Better-BibTeX citekey
+/// on a source, once it is known.
+pub async fn set_zotero_key(
+    pool: &SqlitePool,
+    id: &str,
+    zotero_key: &str,
+    citekey: Option<&str>,
+) -> DbResult<()> {
+    sqlx::query("UPDATE sources SET zotero_key = ?1, citekey = ?2 WHERE id = ?3")
+        .bind(zotero_key)
+        .bind(citekey)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Creates a source with its bibliographic fields already filled in, for
 /// literature imports (uploads/web saves fill those in later via
 /// `update`). `authors` is the already-serialised JSON array.

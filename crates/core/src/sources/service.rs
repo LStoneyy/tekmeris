@@ -254,6 +254,7 @@ mod tests {
             reranker: None,
             search_override: None,
             literature_override: None,
+            zotero_override: None,
             tools: Arc::new(ToolRegistry::builtin()),
             running_turns: Arc::new(Mutex::new(HashMap::new())),
         }

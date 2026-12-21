@@ -11,6 +11,7 @@ pub mod sources;
 pub mod state;
 pub mod tools;
 pub mod web;
+pub mod zotero;
 
 pub use config::Config;
 pub use serve::{build_state, serve};

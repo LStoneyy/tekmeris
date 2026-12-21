@@ -12,6 +12,7 @@ mod sources;
 mod static_files;
 mod util;
 mod web;
+mod zotero;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, Method};
@@ -122,6 +123,9 @@ pub fn router(state: AppState) -> Router {
         .route("/projects/{id}/search", post(retrieval::search))
         .route("/retrieval/status", get(retrieval::status))
         .route("/retrieval/reindex", post(retrieval::reindex))
+        .route("/zotero/status", get(zotero::status))
+        .route("/zotero/search", get(zotero::search))
+        .route("/projects/{id}/zotero/import", post(zotero::import))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

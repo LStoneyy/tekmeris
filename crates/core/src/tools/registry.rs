@@ -10,6 +10,9 @@ use super::literature_search::LiteratureSearchTool;
 use super::search_sources::SearchSourcesTool;
 use super::web_fetch::WebFetchTool;
 use super::web_search::WebSearchTool;
+use super::zotero_get_item::ZoteroGetItemTool;
+use super::zotero_get_pdf::ZoteroGetPdfTool;
+use super::zotero_search::ZoteroSearchTool;
 use super::{Tool, ToolContext, ToolError, ToolOutput};
 
 /// Name → tool lookup for every tool the server knows about. `for_mode`
@@ -38,6 +41,9 @@ impl ToolRegistry {
             Arc::new(WebFetchTool) as Arc<dyn Tool>,
             Arc::new(LiteratureSearchTool) as Arc<dyn Tool>,
             Arc::new(FetchOpenAccessPdfTool) as Arc<dyn Tool>,
+            Arc::new(ZoteroSearchTool) as Arc<dyn Tool>,
+            Arc::new(ZoteroGetItemTool) as Arc<dyn Tool>,
+            Arc::new(ZoteroGetPdfTool) as Arc<dyn Tool>,
         ] {
             tools.insert(tool.spec().name, tool);
         }
@@ -219,6 +225,9 @@ mod tests {
                 "web_fetch",
                 "literature_search",
                 "fetch_open_access_pdf",
+                "zotero_search",
+                "zotero_get_item",
+                "zotero_get_pdf",
             ]
         );
     }
