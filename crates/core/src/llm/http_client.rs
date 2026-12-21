@@ -61,9 +61,9 @@ mod tests {
     }
 
     #[test]
-    fn default_timeouts_have_no_total_ceiling() {
+    fn idle_limit_does_not_undercut_the_request_limit() {
         let t = HttpTimeouts::default();
         assert_eq!(t.connect, Duration::from_secs(10));
-        assert_eq!(t.idle, Duration::from_secs(120));
+        assert!(t.idle >= CHAT_TIMEOUT);
     }
 }

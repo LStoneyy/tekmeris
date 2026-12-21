@@ -219,14 +219,17 @@ fn required_norms(supply: SupplyKind, customer: Customer, tax: TaxStatus) -> Vec
     match customer {
         Customer::EuBusiness => {
             needs.push(NormNeed::exact(USTG, "§ 14a Abs. 1"));
-            needs.push(NormNeed::exact(USTG, "§ 18a Abs. 1"));
             match supply {
                 SupplyKind::Service => {
+                    // Recapitulative statement: services are Abs. 2,
+                    // goods are Abs. 1.
+                    needs.push(NormNeed::exact(USTG, "§ 18a Abs. 2"));
                     needs.push(NormNeed::exact(USTG, "§ 3a Abs. 2"));
                     needs.push(NormNeed::exact(USTG, "§ 13b Abs. 1"));
                     needs.push(NormNeed::exact(USTG, "§ 13b Abs. 5"));
                 }
                 SupplyKind::Goods => {
+                    needs.push(NormNeed::exact(USTG, "§ 18a Abs. 1"));
                     needs.push(NormNeed::exact(USTG, "§ 6a Abs. 1"));
                     needs.push(NormNeed::contains(
                         USTG,
@@ -1124,7 +1127,7 @@ mod tests {
             .collect();
         for required in [
             "§ 14a Abs. 1",
-            "§ 18a Abs. 1",
+            "§ 18a Abs. 2",
             "§ 3a Abs. 2",
             "§ 13b Abs. 1",
             "§ 13b Abs. 5",
@@ -1142,6 +1145,7 @@ mod tests {
             TaxStatus::Regelbesteuerung,
         );
         assert!(needs.contains(&NormNeed::exact(USTG, "§ 6a Abs. 1")));
+        assert!(needs.contains(&NormNeed::exact(USTG, "§ 18a Abs. 1")));
         assert!(needs.contains(&NormNeed::exact(USTG, "§ 14a Abs. 3")));
         assert!(needs.contains(&NormNeed::contains(
             USTG,
