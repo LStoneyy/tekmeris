@@ -53,6 +53,13 @@ pub struct AppState {
     /// `zotero.*` settings up and building a real `LocalZotero`/
     /// `WebZotero`. `None` outside tests.
     pub zotero_override: Option<Arc<dyn ZoteroClient>>,
+    /// Test-only override for the `FetchOptions` the `literature_review`
+    /// recipe's own source imports use (letting its open-access PDF
+    /// download reach a local wiremock server, the same seam
+    /// `import_record_with_options` already offers library callers).
+    /// `None` outside tests, where the recipe keeps the real SSRF guard
+    /// via `FetchOptions::default()`.
+    pub recipe_fetch_override: Option<crate::web::FetchOptions>,
     /// Every tool the agent loop can hand to the model.
     pub tools: Arc<ToolRegistry>,
     /// The agent turn currently running for a chat, keyed by chat id, so

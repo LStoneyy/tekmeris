@@ -1,0 +1,163 @@
+//! Recipes: fixed multi-step workflows run as a state machine, where the
+//! model only ever makes small, schema-bound decisions rather than
+//! driving the whole turn itself the way the agent loop does. A recipe
+//! run reuses the chat's own event stream (see
+//! [`crate::harness::agent::AgentEvent`]) and, at the end, produces the
+//! same [`crate::harness::agent::TurnOutcome`] shape a normal turn does,
+//! so persistence, the SSE mapping and the stored message format are all
+//! shared rather than duplicated.
+
+pub mod literature_review;
+
+use std::sync::Arc;
+
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::harness::json_repair::extract_json;
+use crate::llm::probe::ModelCapabilities;
+use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RecipeError {
+    #[error("Anfrage an das Sprachmodell fehlgeschlagen: {0}")]
+    Llm(String),
+    #[error("Die Antwort des Sprachmodells passte nicht zum erwarteten Format: {0}")]
+    InvalidResponse(String),
+    #[error("Datenbankfehler: {0}")]
+    Db(#[from] crate::db::DbError),
+}
+
+/// How many times [`decide`] asks the model for a schema-matching JSON
+/// decision in total: the first try plus two retries that feed the
+/// previous (invalid) reply and the validation problem back.
+const MAX_DECIDE_ATTEMPTS: usize = 3;
+
+/// One model call that must come back as JSON matching `schema` (only
+/// used to steer the prompt; validation itself is just "did `T` deserialize
+/// from it", not full JSON Schema validation). Retries up to twice,
+/// showing the model its own invalid reply and asking again, before
+/// giving up.
+pub async fn decide<T: DeserializeOwned>(
+    provider: &Arc<dyn LlmProvider>,
+    model: &str,
+    capabilities: Option<&ModelCapabilities>,
+    system: &str,
+    user: &str,
+    schema: &Value,
+) -> Result<T, RecipeError> {
+    let response_format = if capabilities.map(|c| c.json_schema).unwrap_or(false) {
+        Some(serde_json::json!({ "type": "json_object" }))
+    } else {
+        None
+    };
+
+    let mut messages = vec![
+        ChatMessage::new(Role::System, system),
+        ChatMessage::new(Role::User, user),
+    ];
+    let mut last_reply = String::new();
+
+    for attempt in 0..MAX_DECIDE_ATTEMPTS {
+        let request = ChatRequest {
+            model: model.to_string(),
+            messages: messages.clone(),
+            response_format: response_format.clone(),
+            temperature: Some(0.2),
+            ..Default::default()
+        };
+        let response = provider
+            .chat(request)
+            .await
+            .map_err(|e| RecipeError::Llm(e.to_string()))?;
+
+        if let Some(value) =
+            extract_json(&response.content).and_then(|v| serde_json::from_value::<T>(v).ok())
+        {
+            return Ok(value);
+        }
+
+        last_reply = response.content.clone();
+        if attempt + 1 < MAX_DECIDE_ATTEMPTS {
+            messages.push(ChatMessage::new(Role::Assistant, response.content));
+            messages.push(ChatMessage::new(
+                Role::User,
+                format!(
+                    "Das war kein gültiges JSON passend zu diesem Schema: {schema}. \
+                     Antworte jetzt ausschließlich mit dem geforderten JSON, ohne weiteren Text und ohne Code-Block."
+                ),
+            ));
+        }
+    }
+    Err(RecipeError::InvalidResponse(last_reply))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm::mock::MockProvider;
+    use crate::llm::ChatResponse;
+    use serde::Deserialize;
+    use serde_json::json;
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct Decision {
+        queries: Vec<String>,
+    }
+
+    fn schema() -> Value {
+        json!({ "type": "object", "properties": { "queries": { "type": "array" } } })
+    }
+
+    #[tokio::test]
+    async fn returns_the_decision_when_the_first_reply_is_valid_json() {
+        let provider_impl = MockProvider::new();
+        provider_impl.push_response(ChatResponse {
+            content: r#"{"queries": ["a", "b"]}"#.to_string(),
+            ..Default::default()
+        });
+        let provider: Arc<dyn LlmProvider> = Arc::new(provider_impl);
+
+        let decision: Decision = decide(&provider, "m", None, "sys", "user", &schema())
+            .await
+            .unwrap();
+        assert_eq!(decision.queries, vec!["a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn repairs_on_retry_after_an_invalid_first_reply() {
+        let provider_impl = MockProvider::new();
+        provider_impl.push_response(ChatResponse {
+            content: "das ist kein JSON".to_string(),
+            ..Default::default()
+        });
+        provider_impl.push_response(ChatResponse {
+            content: r#"{"queries": ["repariert"]}"#.to_string(),
+            ..Default::default()
+        });
+        let provider: Arc<dyn LlmProvider> = Arc::new(provider_impl);
+
+        let decision: Decision = decide(&provider, "m", None, "sys", "user", &schema())
+            .await
+            .unwrap();
+        assert_eq!(decision.queries, vec!["repariert"]);
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_exhausting_every_retry() {
+        let provider_impl = Arc::new(MockProvider::new());
+        for _ in 0..3 {
+            provider_impl.push_response(ChatResponse {
+                content: "immer noch kein JSON".to_string(),
+                ..Default::default()
+            });
+        }
+        let provider: Arc<dyn LlmProvider> = provider_impl.clone();
+
+        let result: Result<Decision, RecipeError> =
+            decide(&provider, "m", None, "sys", "user", &schema()).await;
+        assert!(matches!(result, Err(RecipeError::InvalidResponse(_))));
+        // One initial try plus two retries, no more.
+        assert_eq!(provider_impl.received_chat_requests().len(), 3);
+    }
+}

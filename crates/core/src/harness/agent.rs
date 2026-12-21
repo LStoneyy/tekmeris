@@ -99,6 +99,18 @@ pub enum AgentEvent {
     Verification {
         report: VerificationReport,
     },
+    /// Progress through a recipe's fixed steps. Recipes otherwise emit
+    /// the same events a normal turn does (`delta`, `citations`,
+    /// `verifying`, `verification`, ...); this is the one addition.
+    RecipeStep {
+        recipe: String,
+        step: String,
+        index: usize,
+        total: usize,
+        /// `"running"`, `"done"`, `"failed"` or `"skipped"`.
+        status: String,
+        detail: Option<String>,
+    },
 }
 
 impl AgentEvent {
@@ -112,6 +124,7 @@ impl AgentEvent {
             AgentEvent::Citations { .. } => "citations",
             AgentEvent::Verifying {} => "verifying",
             AgentEvent::Verification { .. } => "verification",
+            AgentEvent::RecipeStep { .. } => "recipe_step",
         }
     }
 }
@@ -818,7 +831,7 @@ pub async fn run_turn(
 
 /// Reads the `verification.enabled` setting; defaults to on, including
 /// when the settings table can't be read.
-async fn verification_enabled(state: &AppState) -> bool {
+pub(crate) async fn verification_enabled(state: &AppState) -> bool {
     match settings::get_all(&state.pool).await {
         Ok(map) => map.get("verification.enabled") != Some(&Value::Bool(false)),
         Err(err) => {

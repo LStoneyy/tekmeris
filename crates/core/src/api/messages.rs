@@ -12,12 +12,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
+use crate::api::util::{persist_assistant_message, persist_tool_runs, sse_event, RunningTurnGuard};
 use crate::db::messages::{self, MessageRecord};
-use crate::db::{chats, models, new_id, projects, providers, tool_runs as tool_runs_db, DbResult};
+use crate::db::{chats, models, new_id, projects, providers, tool_runs as tool_runs_db};
 use crate::error::{ApiError, ApiResult};
-use crate::harness::agent::{
-    self, AgentEvent, FastModel, ToolRunRecord, TurnDeps, TurnOutcome, TurnStatus,
-};
+use crate::harness::agent::{self, AgentEvent, FastModel, TurnDeps, TurnStatus};
 use crate::harness::budget::{select_history_window, Budget};
 use crate::harness::citations::CitationEntry;
 use crate::harness::modes::Mode;
@@ -180,7 +179,7 @@ fn history_messages(records: &[MessageRecord]) -> Vec<ChatMessage> {
 
 /// Every citation an earlier assistant message in this chat already
 /// introduced, so labels stay stable across turns.
-fn seeded_citations_from(records: &[MessageRecord]) -> Vec<CitationEntry> {
+pub(crate) fn seeded_citations_from(records: &[MessageRecord]) -> Vec<CitationEntry> {
     let mut by_label: std::collections::HashMap<String, CitationEntry> =
         std::collections::HashMap::new();
     for record in records {
@@ -200,107 +199,6 @@ fn seeded_citations_from(records: &[MessageRecord]) -> Vec<CitationEntry> {
         }
     }
     by_label.into_values().collect()
-}
-
-fn sse_event(name: &str, payload: Value) -> Event {
-    Event::default().event(name).json_data(payload).unwrap()
-}
-
-fn tool_calls_json(tool_runs: &[ToolRunRecord]) -> Option<Value> {
-    if tool_runs.is_empty() {
-        return None;
-    }
-    Some(json!(tool_runs
-        .iter()
-        .map(|r| json!({
-            "id": r.id,
-            "tool": r.tool,
-            "arguments": r.arguments,
-            "status": r.status,
-            "summary": r.summary,
-            "duration_ms": r.duration_ms,
-        }))
-        .collect::<Vec<_>>()))
-}
-
-/// Caps a stored tool result at `max_chars`, used only for `tool_runs.output`
-/// so one run-away tool response can't blow out the database row.
-fn cap_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    let truncated: String = text.chars().take(max_chars).collect();
-    format!("{truncated}… (gekürzt)")
-}
-
-async fn persist_assistant_message(
-    pool: &SqlitePool,
-    chat_id: &str,
-    model_id: &str,
-    outcome: &TurnOutcome,
-) -> DbResult<MessageRecord> {
-    let tool_calls_value = tool_calls_json(&outcome.tool_runs);
-    let mut citations_value = json!({
-        "entries": outcome.citations,
-        "used": outcome.used_labels,
-        "unknown": outcome.unknown_labels,
-    });
-    if let Some(report) = &outcome.verification {
-        citations_value["verification"] = serde_json::to_value(report).unwrap_or(Value::Null);
-    }
-    messages::create(
-        pool,
-        chat_id,
-        "assistant",
-        &outcome.content,
-        if outcome.reasoning.is_empty() {
-            None
-        } else {
-            Some(outcome.reasoning.as_str())
-        },
-        tool_calls_value.as_ref(),
-        Some(&citations_value),
-        Some(model_id),
-    )
-    .await
-}
-
-async fn persist_tool_runs(pool: &SqlitePool, message_id: &str, tool_runs: &[ToolRunRecord]) {
-    const MAX_STORED_OUTPUT_CHARS: usize = 20_000;
-    for run in tool_runs {
-        let output_value = json!({
-            "summary": run.summary,
-            "content": cap_chars(&run.content, MAX_STORED_OUTPUT_CHARS),
-            "data": run.data,
-        });
-        let _ = tool_runs_db::create(
-            pool,
-            message_id,
-            &run.tool,
-            Some(&run.arguments),
-            Some(&output_value),
-            Some(run.duration_ms as i64),
-            &run.status,
-        )
-        .await;
-    }
-}
-
-/// Removes this chat's entry from `running_turns` once the turn's task
-/// ends, including on panic.
-struct RunningTurnGuard {
-    chat_id: String,
-    map: std::sync::Arc<
-        std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
-    >,
-}
-
-impl Drop for RunningTurnGuard {
-    fn drop(&mut self) {
-        if let Ok(mut guard) = self.map.lock() {
-            guard.remove(&self.chat_id);
-        }
-    }
 }
 
 /// What's left to hand the agent loop after folding whatever fell out of

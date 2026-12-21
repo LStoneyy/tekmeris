@@ -8,6 +8,7 @@ mod messages;
 mod models;
 mod projects;
 mod providers;
+mod recipes;
 mod retrieval;
 mod settings;
 mod sources;
@@ -102,6 +103,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/chats/{id}/cancel", post(messages::cancel))
         .route("/messages/{id}/tool-runs", get(messages::tool_runs))
+        .route("/recipes", get(recipes::list))
+        .route(
+            "/chats/{id}/recipes/literature_review",
+            post(recipes::literature_review),
+        )
         .route(
             "/projects/{id}/sources",
             get(sources::list_for_project)

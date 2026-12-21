@@ -88,6 +88,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         search_override: None,
         literature_override: None,
         zotero_override: None,
+        recipe_fetch_override: None,
         tools: Arc::new(tekmeris_core::tools::ToolRegistry::builtin()),
         running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };

@@ -7,6 +7,7 @@ pub mod harness;
 pub mod learning;
 pub mod literature;
 pub mod llm;
+pub mod recipes;
 pub mod retrieval;
 mod serve;
 pub mod sources;

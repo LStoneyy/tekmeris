@@ -17,6 +17,7 @@ use crate::db::quizzes::{self, QuizRecord};
 use crate::db::sources::{self as db_sources, ChunkRecord, SourceRecord};
 use crate::db::{models, providers, DbError};
 use crate::harness::budget::estimate_tokens;
+use crate::harness::json_repair::extract_json;
 use crate::learning::fsrs;
 use crate::llm::probe::ModelCapabilities;
 use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role};
@@ -169,40 +170,6 @@ pub async fn select_model(
         model_name: model.name.clone(),
         capabilities,
     })
-}
-
-fn strip_code_fence(text: &str) -> &str {
-    let t = text.trim();
-    if let Some(rest) = t.strip_prefix("```") {
-        let rest = rest.strip_prefix("json").unwrap_or(rest);
-        let rest = rest.trim_start_matches('\n');
-        if let Some(end) = rest.rfind("```") {
-            return rest[..end].trim();
-        }
-        return rest.trim();
-    }
-    t
-}
-
-/// Pulls the outermost JSON value out of a model reply: strips a code
-/// fence if present, then takes the span from the first `{`/`[` to the
-/// last matching `}`/`]`. Lenient on purpose, models like to add a
-/// sentence of preamble even when asked not to.
-fn extract_json(text: &str) -> Option<Value> {
-    let stripped = strip_code_fence(text);
-    let start = stripped.find(['{', '['])?;
-    let last_brace = stripped.rfind('}');
-    let last_bracket = stripped.rfind(']');
-    let end = match (last_brace, last_bracket) {
-        (Some(a), Some(b)) => a.max(b),
-        (Some(a), None) => a,
-        (None, Some(b)) => b,
-        (None, None) => return None,
-    };
-    if end < start {
-        return None;
-    }
-    serde_json::from_str(&stripped[start..=end]).ok()
 }
 
 async fn ask_for_json(
