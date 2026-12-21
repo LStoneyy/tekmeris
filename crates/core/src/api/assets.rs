@@ -172,14 +172,21 @@ pub async fn create(
     Json(body): Json<CreateAssetRequest>,
 ) -> ApiResult<(StatusCode, Json<AssetDetailResponse>)> {
     projects::get(&state.pool, &project_id).await?;
-    if body.kind != "typst" {
-        return Err(ApiError::BadRequest(UNSUPPORTED_KIND_MESSAGE.into()));
-    }
     check_source_size(&body.source)?;
 
-    let result = service::create_typst_asset(&state, &project_id, &body.title, &body.source, None)
-        .await
-        .map_err(map_service_error)?;
+    let result = match body.kind.as_str() {
+        "typst" => {
+            service::create_typst_asset(&state, &project_id, &body.title, &body.source, None)
+                .await
+                .map_err(map_service_error)?
+        }
+        "latex" => {
+            service::create_latex_asset(&state, &project_id, &body.title, &body.source, None)
+                .await
+                .map_err(map_service_error)?
+        }
+        _ => return Err(ApiError::BadRequest(UNSUPPORTED_KIND_MESSAGE.into())),
+    };
     let versions = vec![result.version.into()];
     let asset = to_response(&state.pool, result.asset).await?;
     Ok((
@@ -239,14 +246,21 @@ pub async fn add_version(
     Json(body): Json<AddVersionRequest>,
 ) -> ApiResult<(StatusCode, Json<AssetVersionResponse>)> {
     let asset = assets::get(&state.pool, &id).await?;
-    if asset.kind != "typst" {
-        return Err(ApiError::BadRequest(UNSUPPORTED_KIND_MESSAGE.into()));
-    }
     check_source_size(&body.source)?;
 
-    let version = service::add_typst_version(&state, &id, &body.source, body.note.as_deref(), None)
-        .await
-        .map_err(map_service_error)?;
+    let version = match asset.kind.as_str() {
+        "typst" => {
+            service::add_typst_version(&state, &id, &body.source, body.note.as_deref(), None)
+                .await
+                .map_err(map_service_error)?
+        }
+        "latex" => {
+            service::add_latex_version(&state, &id, &body.source, body.note.as_deref(), None)
+                .await
+                .map_err(map_service_error)?
+        }
+        _ => return Err(ApiError::BadRequest(UNSUPPORTED_KIND_MESSAGE.into())),
+    };
     Ok((StatusCode::CREATED, Json(version.into())))
 }
 

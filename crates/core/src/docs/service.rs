@@ -1,15 +1,28 @@
-//! Creates Typst assets and versions: writes the source to disk, renders
-//! it inline (Typst is fast enough that a background job isn't worth the
-//! complexity yet), and records the result - `ready` with its outputs, or
-//! `failed` with the error, the source itself always kept either way so
-//! a broken render can be fixed and retried as a new version.
+//! Creates document assets and versions.
+//!
+//! Typst sources render inline (Typst is fast enough that a background
+//! job isn't worth the complexity) and the result - `ready` with its
+//! outputs, or `failed` with the error - is recorded before the call
+//! returns. LaTeX sources compile via the external `tectonic`, which can
+//! take a while (minutes, on a first run that downloads TeX files): the
+//! version is created as `rendering` and the HTTP call returns
+//! immediately with that status, while a spawned background task moves it
+//! on to `ready`/`failed` once the compile finishes, errors, or panics.
+//!
+//! Either way the source itself is always kept on disk, even on failure,
+//! so a broken render can be inspected and retried as a new version.
+
+use std::panic::AssertUnwindSafe;
+
+use futures::FutureExt;
 
 use crate::bibliography::{build_bib_sources, to_bibtex};
 use crate::db::assets::{self, AssetRecord, AssetVersionRecord};
 use crate::db::sources as db_sources;
 use crate::db::DbError;
+use crate::docs::latex::RenderError as LatexRenderError;
 use crate::docs::store;
-use crate::docs::typst::RenderError;
+use crate::docs::typst::RenderError as TypstRenderError;
 use crate::state::AppState;
 
 /// File name a Typst source can reference via `#bibliography("refs.bib")`.
@@ -68,7 +81,7 @@ async fn render_typst_version(
 ) -> Result<AssetVersionRecord, ServiceError> {
     let version = assets::add_version(&state.pool, &asset.id, None, note, message_id).await?;
 
-    let source_rel = store::source_path(&asset.project_id, &asset.id, version.version);
+    let source_rel = store::source_path(&asset.project_id, &asset.id, version.version, "typ");
     let source_abs = state.files_dir.join(&source_rel);
     if let Some(parent) = source_abs.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -129,8 +142,159 @@ async fn render_typst_version(
     }
 }
 
-fn render_error_message(err: &RenderError) -> String {
+fn render_error_message(err: &TypstRenderError) -> String {
     err.to_string()
+}
+
+/// Adds and renders (in the background) a new LaTeX asset's first
+/// version.
+pub async fn create_latex_asset(
+    state: &AppState,
+    project_id: &str,
+    title: &str,
+    source: &str,
+    message_id: Option<&str>,
+) -> Result<AssetWithVersion, ServiceError> {
+    let asset = assets::create(&state.pool, project_id, "latex", title).await?;
+    let version = start_latex_version(state, &asset, source, None, message_id).await?;
+    let asset = assets::get(&state.pool, &asset.id).await?;
+    Ok(AssetWithVersion { asset, version })
+}
+
+/// Adds and renders (in the background) a new version of an existing
+/// LaTeX asset.
+pub async fn add_latex_version(
+    state: &AppState,
+    asset_id: &str,
+    source: &str,
+    note: Option<&str>,
+    message_id: Option<&str>,
+) -> Result<AssetVersionRecord, ServiceError> {
+    let asset = assets::get(&state.pool, asset_id).await?;
+    start_latex_version(state, &asset, source, note, message_id).await
+}
+
+/// Allocates the next version and writes `source` to disk (so it is kept
+/// even if the compile that follows never finishes), then spawns the
+/// actual compile in the background and returns the version immediately
+/// with status `rendering`.
+async fn start_latex_version(
+    state: &AppState,
+    asset: &AssetRecord,
+    source: &str,
+    note: Option<&str>,
+    message_id: Option<&str>,
+) -> Result<AssetVersionRecord, ServiceError> {
+    let version = assets::add_version(&state.pool, &asset.id, None, note, message_id).await?;
+
+    let source_rel = store::source_path(&asset.project_id, &asset.id, version.version, "tex");
+    let source_abs = state.files_dir.join(&source_rel);
+    if let Some(parent) = source_abs.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(&source_abs, source).await?;
+    let version = assets::set_version_source_path(
+        &state.pool,
+        &asset.id,
+        version.version,
+        &source_rel.to_string_lossy(),
+    )
+    .await?;
+
+    spawn_latex_render(
+        state.clone(),
+        asset.clone(),
+        version.version,
+        source.to_string(),
+    );
+
+    Ok(version)
+}
+
+/// Runs the actual LaTeX compile on the background runtime. Whatever
+/// happens - the compile fails, writing the output fails, or the task
+/// panics outright - the version is guaranteed to leave `rendering`
+/// behind: [`render_latex_version`] itself records `ready` on success, and
+/// here any `Err` or caught panic is recorded as `failed`.
+fn spawn_latex_render(state: AppState, asset: AssetRecord, version: i64, source: String) {
+    tokio::spawn(async move {
+        let result = AssertUnwindSafe(render_latex_version(&state, &asset, version, &source))
+            .catch_unwind()
+            .await;
+
+        let message = match result {
+            Ok(Ok(())) => None,
+            Ok(Err(message)) => Some(message),
+            Err(_panic) => {
+                tracing::error!(asset_id = %asset.id, version, "LaTeX render panicked");
+                Some("interner Fehler beim Rendern".to_string())
+            }
+        };
+
+        if let Some(message) = message {
+            tracing::error!(error = %message, asset_id = %asset.id, version, "LaTeX render failed");
+            if let Err(err) = assets::set_version_result(
+                &state.pool,
+                &asset.id,
+                version,
+                "failed",
+                None,
+                0,
+                Some(&message),
+            )
+            .await
+            {
+                tracing::error!(error = %err, asset_id = %asset.id, version, "failed to record LaTeX render failure");
+            }
+        }
+    });
+}
+
+/// Compiles `source` and, on success, writes the PDF and records the
+/// version as `ready` itself (so the caller only has anything left to do
+/// on failure). `Err` carries the human-readable message to record.
+async fn render_latex_version(
+    state: &AppState,
+    asset: &AssetRecord,
+    version: i64,
+    source: &str,
+) -> Result<(), String> {
+    let bib_sources = db_sources::list_for_project(&state.pool, &asset.project_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let bib = to_bibtex(&build_bib_sources(&bib_sources));
+    let files = vec![(BIBLIOGRAPHY_FILE_NAME.to_string(), bib.into_bytes())];
+
+    let output = state
+        .latex
+        .compile(source, &files)
+        .await
+        .map_err(|err: LatexRenderError| err.to_string())?;
+
+    let output_rel = store::output_path(&asset.project_id, &asset.id, version);
+    let output_abs = state.files_dir.join(&output_rel);
+    if let Some(parent) = output_abs.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    tokio::fs::write(&output_abs, &output.pdf)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    assets::set_version_result(
+        &state.pool,
+        &asset.id,
+        version,
+        "ready",
+        Some(&output_rel.to_string_lossy()),
+        0,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 /// Removes an asset's directory (every version's files) from disk, then

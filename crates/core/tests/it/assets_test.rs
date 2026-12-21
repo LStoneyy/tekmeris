@@ -1,11 +1,16 @@
 use crate::common;
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
+use axum::Router;
 use serde_json::json;
 use tower::ServiceExt;
 
-use common::{body_bytes, body_json, build, TestApp};
+use common::{body_bytes, body_json, build, FakeLatexEngine, TestApp};
+use tekmeris_core::docs::latex::LatexEngine;
 
 fn json_request(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
     Request::builder()
@@ -87,7 +92,7 @@ async fn creating_an_unsupported_kind_is_rejected() {
         .oneshot(json_request(
             "POST",
             &format!("/api/projects/{project_id}/assets"),
-            json!({ "kind": "latex", "title": "Bericht", "source": "..." }),
+            json!({ "kind": "pptx", "title": "Bericht", "source": "..." }),
         ))
         .await
         .unwrap();
@@ -378,4 +383,249 @@ async fn renaming_an_asset_updates_its_title() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     assert_eq!(body_json(resp).await["title"], "Neuer Titel");
+}
+
+// --- LaTeX ---------------------------------------------------------------
+
+const VALID_LATEX_SOURCE: &str =
+    "\\documentclass{article}\n\\begin{document}\nHallo Welt.\n\\end{document}\n";
+
+/// Same pattern as `with_literature_override` in `literature_test.rs`: a
+/// fresh router built from a cloned state with the LaTeX engine swapped
+/// out for a test double.
+fn with_latex_engine(app: &TestApp, engine: Arc<dyn LatexEngine>) -> Router {
+    let mut state = app.state.clone();
+    state.latex = engine;
+    tekmeris_core::api::router(state)
+}
+
+/// Polls `/api/assets/{id}` until its current version leaves `rendering`
+/// (LaTeX renders in the background) or gives up after a couple of
+/// seconds, so a stuck test fails loudly instead of hanging forever.
+async fn wait_until_rendered(router: &Router, asset_id: &str) -> serde_json::Value {
+    for _ in 0..200 {
+        let resp = router
+            .clone()
+            .oneshot(get_request(&format!("/api/assets/{asset_id}")))
+            .await
+            .unwrap();
+        let body = body_json(resp).await;
+        if body["asset"]["status"] != "rendering" {
+            return body;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("asset {asset_id} never left status 'rendering'");
+}
+
+#[tokio::test]
+async fn creating_a_latex_asset_renders_in_the_background_and_serves_the_pdf() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "latex", "title": "These", "source": VALID_LATEX_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = body_json(resp).await;
+    // The HTTP call returns immediately, before the background compile
+    // has had a chance to finish.
+    assert_eq!(body["asset"]["status"], "rendering");
+    assert_eq!(body["versions"][0]["status"], "rendering");
+    let asset_id = body["asset"]["id"].as_str().unwrap().to_string();
+
+    let detail = wait_until_rendered(&app.router, &asset_id).await;
+    assert_eq!(detail["asset"]["status"], "ready");
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!(
+            "/api/assets/{asset_id}/versions/1/output"
+        )))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let pdf = body_bytes(resp).await;
+    assert!(pdf.starts_with(b"%PDF"));
+}
+
+#[tokio::test]
+async fn a_failing_latex_engine_marks_the_version_failed_with_its_message() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    let router = with_latex_engine(
+        &app,
+        Arc::new(FakeLatexEngine::failing("Undefined control sequence.")),
+    );
+
+    let resp = router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "latex", "title": "Kaputt", "source": VALID_LATEX_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let detail = wait_until_rendered(&router, &asset_id).await;
+    assert_eq!(detail["asset"]["status"], "failed");
+    let error = detail["versions"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("LaTeX-Fehler:"));
+    assert!(error.contains("Undefined control sequence."));
+}
+
+#[tokio::test]
+async fn a_missing_latex_engine_reports_that_latex_is_not_set_up() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    let router = with_latex_engine(&app, Arc::new(FakeLatexEngine::missing()));
+
+    let resp = router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "latex", "title": "Kaputt", "source": VALID_LATEX_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let detail = wait_until_rendered(&router, &asset_id).await;
+    assert_eq!(detail["asset"]["status"], "failed");
+    assert_eq!(
+        detail["versions"][0]["error"],
+        "LaTeX ist nicht eingerichtet: Das Programm tectonic wurde nicht gefunden."
+    );
+}
+
+#[tokio::test]
+async fn adding_a_latex_version_to_an_existing_asset_also_renders_in_the_background() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "latex", "title": "These", "source": VALID_LATEX_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait_until_rendered(&app.router, &asset_id).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/assets/{asset_id}/versions"),
+            json!({ "source": VALID_LATEX_SOURCE, "note": "Korrektur" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let version = body_json(resp).await;
+    assert_eq!(version["version"], 2);
+    assert_eq!(version["status"], "rendering");
+
+    let detail = wait_until_rendered(&app.router, &asset_id).await;
+    assert_eq!(detail["asset"]["current_version"], 2);
+    assert_eq!(detail["asset"]["status"], "ready");
+}
+
+/// Simulates a crashed/restarted process: a version left in `rendering`
+/// (its background compile task is gone) must be swept to `failed` with
+/// the German "interrupted" message - same idea as
+/// `sources_test::fail_interrupted_sources_resets_stale_pending_and_processing_rows`,
+/// `build_state` calls the equivalent for asset versions on every
+/// startup.
+#[tokio::test]
+async fn fail_interrupted_versions_resets_stale_rendering_rows() {
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    // A compile that never finishes, standing in for one whose process
+    // was killed mid-run: the version is left in `rendering` on purpose,
+    // deterministically (unlike racing the near-instant `Ready` outcome).
+    let router = with_latex_engine(&app, Arc::new(FakeLatexEngine::hanging()));
+
+    let resp = router
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/projects/{project_id}/assets"),
+            json!({ "kind": "latex", "title": "These", "source": VALID_LATEX_SOURCE }),
+        ))
+        .await
+        .unwrap();
+    let asset_id = body_json(resp).await["asset"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let version = tekmeris_core::db::assets::get_version(&app.state.pool, &asset_id, 1)
+        .await
+        .unwrap();
+    assert_eq!(version.status, "rendering");
+
+    let affected = tekmeris_core::db::assets::fail_interrupted_versions(
+        &app.state.pool,
+        "Verarbeitung wurde unterbrochen. Bitte erneut versuchen.",
+    )
+    .await
+    .unwrap();
+    assert_eq!(affected, 1);
+
+    let version = tekmeris_core::db::assets::get_version(&app.state.pool, &asset_id, 1)
+        .await
+        .unwrap();
+    assert_eq!(version.status, "failed");
+    assert_eq!(
+        version.error.as_deref(),
+        Some("Verarbeitung wurde unterbrochen. Bitte erneut versuchen.")
+    );
+}
+
+#[tokio::test]
+async fn docs_status_reports_latex_availability() {
+    let app = build(None).await;
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request("/api/docs/status"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["latex_available"], true);
+
+    let router = with_latex_engine(&app, Arc::new(FakeLatexEngine::missing()));
+    let resp = router
+        .oneshot(get_request("/api/docs/status"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(body_json(resp).await["latex_available"], false);
 }

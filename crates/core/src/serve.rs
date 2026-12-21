@@ -3,8 +3,11 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 use crate::config::Config;
+use crate::db::assets as db_assets;
+use crate::docs::latex::{locate_tectonic, LatexEngine, TectonicEngine};
 use crate::llm::http_client;
 use crate::retrieval::{self, vector, Embedder, Reranker};
+use crate::sources::service::INTERRUPTED_MESSAGE;
 use crate::sources::{self, ChainIngestor, ChunkIndexer, NoopIndexer};
 use crate::state::{self, AppState};
 use crate::{api, db};
@@ -108,6 +111,12 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
     if let Err(err) = sources::fail_interrupted_sources(&pool).await {
         tracing::error!(error = %err, "failed to mark interrupted sources as failed");
     }
+    // Same idea, for asset versions: one left `rendering` here belongs to
+    // a LaTeX background compile whose task is gone because the process
+    // crashed or was killed mid-run.
+    if let Err(err) = db_assets::fail_interrupted_versions(&pool, INTERRUPTED_MESSAGE).await {
+        tracing::error!(error = %err, "failed to mark interrupted asset versions as failed");
+    }
     let http_client = http_client::build_client(http_client::HttpTimeouts::default());
     let provider_factory = state::default_provider_factory(http_client.clone());
     let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
@@ -121,6 +130,14 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
     };
 
     let has_embedder_or_reranker = embedder.is_some() || reranker.is_some();
+
+    let tectonic_program = locate_tectonic(config.tectonic_program.clone());
+    let latex: Arc<dyn LatexEngine> = Arc::new(TectonicEngine::new(
+        tectonic_program,
+        config.data_dir.join("cache").join("tectonic"),
+        config.data_dir.join("tmp"),
+    ));
+
     let state = AppState {
         pool,
         token: config.token.clone(),
@@ -140,6 +157,7 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         renderer: Arc::new(crate::docs::typst::LocalTypstRenderer),
+        latex,
     };
 
     // Getting the embedder/reranker ready (loading local ONNX weights -

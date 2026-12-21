@@ -34,6 +34,7 @@ async fn build_state_with_remote_embedder(data_dir: &std::path::Path) -> AppStat
         token: None,
         cors_origins: Vec::new(),
         local_models: false,
+        tectonic_program: None,
     };
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");
@@ -67,6 +68,11 @@ async fn build_state_with_remote_embedder(data_dir: &std::path::Path) -> AppStat
         running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         renderer: Arc::new(tekmeris_core::docs::typst::LocalTypstRenderer),
+        latex: Arc::new(tekmeris_core::docs::latex::TectonicEngine::new(
+            None,
+            std::env::temp_dir(),
+            std::env::temp_dir(),
+        )),
     }
 }
 

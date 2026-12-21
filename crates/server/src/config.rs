@@ -58,12 +58,15 @@ pub fn load_config(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Confi
         .map(|raw| !is_off(&raw))
         .unwrap_or(true);
 
+    let tectonic_program = env("TEKMERIS_TECTONIC").map(PathBuf::from);
+
     Ok(Config {
         data_dir,
         bind,
         token,
         cors_origins,
         local_models,
+        tectonic_program,
     })
 }
 
@@ -178,6 +181,18 @@ mod tests {
                     .unwrap();
             assert!(!cfg.local_models, "{value}");
         }
+    }
+
+    #[test]
+    fn tectonic_program_defaults_to_none_and_is_set_from_env() {
+        let cfg = load_config(env_map(&[])).unwrap();
+        assert_eq!(cfg.tectonic_program, None);
+
+        let cfg = load_config(env_map(&[("TEKMERIS_TECTONIC", "/opt/bin/tectonic")])).unwrap();
+        assert_eq!(
+            cfg.tectonic_program,
+            Some(PathBuf::from("/opt/bin/tectonic"))
+        );
     }
 
     #[test]

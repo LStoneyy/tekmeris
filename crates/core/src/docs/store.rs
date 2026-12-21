@@ -17,9 +17,11 @@ pub fn version_dir(project_id: &str, asset_id: &str, version: i64) -> PathBuf {
         .join(format!("v{version}"))
 }
 
-/// Path of a Typst version's source file.
-pub fn source_path(project_id: &str, asset_id: &str, version: i64) -> PathBuf {
-    version_dir(project_id, asset_id, version).join("source.typ")
+/// Path of a version's source file. `ext` is the source kind's file
+/// extension (`"typ"` for Typst, `"tex"` for LaTeX) - never user input, so
+/// still no path traversal surface.
+pub fn source_path(project_id: &str, asset_id: &str, version: i64, ext: &str) -> PathBuf {
+    version_dir(project_id, asset_id, version).join(format!("source.{ext}"))
 }
 
 /// Path of a version's rendered PDF output.
@@ -46,8 +48,12 @@ mod tests {
     #[test]
     fn version_paths_nest_under_the_project_and_asset() {
         assert_eq!(
-            source_path("proj-1", "asset-1", 3),
+            source_path("proj-1", "asset-1", 3, "typ"),
             PathBuf::from("proj-1/assets/asset-1/v3/source.typ")
+        );
+        assert_eq!(
+            source_path("proj-1", "asset-1", 3, "tex"),
+            PathBuf::from("proj-1/assets/asset-1/v3/source.tex")
         );
         assert_eq!(
             output_path("proj-1", "asset-1", 3),

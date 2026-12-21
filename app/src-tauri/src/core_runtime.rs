@@ -45,6 +45,9 @@ pub fn build_core_config(data_dir: PathBuf, bind: SocketAddr, token: String) -> 
         token: Some(token),
         cors_origins: app_cors_origins(),
         local_models: true,
+        // No `TEKMERIS_TECTONIC` wiring for the embedded app yet; LaTeX
+        // rendering falls back to searching the process `PATH`.
+        tectonic_program: None,
     }
 }
 

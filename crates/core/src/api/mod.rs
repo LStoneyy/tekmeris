@@ -2,6 +2,7 @@ mod assets;
 pub mod auth;
 mod bibliography;
 mod chats;
+mod docs;
 mod health;
 mod learning;
 mod literature;
@@ -195,6 +196,7 @@ pub fn router(state: AppState) -> Router {
             "/assets/{id}/versions/{version}/preview/{n}",
             get(assets::get_preview),
         )
+        .route("/docs/status", get(docs::status))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

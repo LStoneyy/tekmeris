@@ -252,6 +252,21 @@ pub async fn get_version(
     version_from_row(row).map_err(DbError::from)
 }
 
+/// Marks every version still `rendering` as `failed` with `message`. Meant
+/// to run once at startup: a version left `rendering` there belongs to a
+/// background render (currently only LaTeX's) whose task is gone because
+/// the process crashed or was killed mid-compile, so nothing will ever
+/// move it past that status on its own.
+pub async fn fail_interrupted_versions(pool: &SqlitePool, message: &str) -> DbResult<u64> {
+    let result = sqlx::query(
+        "UPDATE asset_versions SET status = 'failed', error = ?1 WHERE status = 'rendering'",
+    )
+    .bind(message)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 pub async fn list_versions(pool: &SqlitePool, asset_id: &str) -> DbResult<Vec<AssetVersionRecord>> {
     let rows =
         sqlx::query("SELECT * FROM asset_versions WHERE asset_id = ?1 ORDER BY version DESC")
@@ -352,6 +367,36 @@ mod tests {
         .unwrap();
         assert_eq!(failed.status, "failed");
         assert_eq!(failed.error.as_deref(), Some("Typst-Fehler: Zeile 3"));
+    }
+
+    #[tokio::test]
+    async fn fail_interrupted_versions_only_touches_rendering_rows() {
+        let pool = init_test_pool().await;
+        let project_id = project(&pool).await;
+        let asset = create(&pool, &project_id, "latex", "Bericht")
+            .await
+            .unwrap();
+        add_version(&pool, &asset.id, Some("v1/source.tex"), None, None)
+            .await
+            .unwrap();
+        add_version(&pool, &asset.id, Some("v2/source.tex"), None, None)
+            .await
+            .unwrap();
+        set_version_result(&pool, &asset.id, 2, "ready", Some("v2/output.pdf"), 0, None)
+            .await
+            .unwrap();
+
+        let affected = fail_interrupted_versions(&pool, "unterbrochen")
+            .await
+            .unwrap();
+        assert_eq!(affected, 1);
+
+        let v1 = get_version(&pool, &asset.id, 1).await.unwrap();
+        assert_eq!(v1.status, "failed");
+        assert_eq!(v1.error.as_deref(), Some("unterbrochen"));
+
+        let v2 = get_version(&pool, &asset.id, 2).await.unwrap();
+        assert_eq!(v2.status, "ready");
     }
 
     #[tokio::test]

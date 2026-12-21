@@ -17,6 +17,10 @@ pub struct Config {
     /// Whether the embedding model and the reranker are loaded (and, on
     /// first use, downloaded). Off means search works on full text only.
     pub local_models: bool,
+    /// Explicit path to the `tectonic` binary (from `TEKMERIS_TECTONIC`),
+    /// used for LaTeX asset rendering. `None` falls back to searching the
+    /// server process's `PATH` for `tectonic` at startup.
+    pub tectonic_program: Option<PathBuf>,
 }
 
 impl Config {
@@ -45,6 +49,7 @@ mod tests {
             token: None,
             cors_origins: Vec::new(),
             local_models: true,
+            tectonic_program: None,
         };
         assert_eq!(
             cfg.db_path(),

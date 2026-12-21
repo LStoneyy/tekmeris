@@ -1,13 +1,90 @@
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use axum::Router;
 use tekmeris_core::db;
+use tekmeris_core::docs::latex::{LatexEngine, LatexOutput, RenderError as LatexRenderError};
 use tekmeris_core::llm::{LlmProvider, MockProvider};
 use tekmeris_core::retrieval::mock::{HashEmbedder, OverlapReranker};
 use tekmeris_core::retrieval::{vector, Embedder, Reranker, VectorIndexer};
 use tekmeris_core::sources::{ChainIngestor, ChunkIndexer};
 use tekmeris_core::state::ProviderFactory;
 use tekmeris_core::{api, AppState, Config};
+
+/// What a [`FakeLatexEngine`] does for every `compile` call.
+#[derive(Debug, Clone)]
+enum FakeLatexOutcome {
+    /// A minimal but valid PDF, so callers that only check for the `%PDF`
+    /// signature accept it.
+    Ready,
+    Failing(String),
+    Missing,
+    /// Never resolves. Lets a test observe a version stuck in
+    /// `rendering` deterministically, instead of racing the (near-
+    /// instant) `Ready`/`Failing` outcomes.
+    Hanging,
+}
+
+/// A `LatexEngine` test double: never runs a real `tectonic`, just
+/// returns whichever canned outcome the test configured. Defaults to
+/// [`FakeLatexOutcome::Ready`] so most tests never have to think about it.
+pub struct FakeLatexEngine {
+    outcome: FakeLatexOutcome,
+}
+
+impl Default for FakeLatexEngine {
+    fn default() -> Self {
+        Self {
+            outcome: FakeLatexOutcome::Ready,
+        }
+    }
+}
+
+impl FakeLatexEngine {
+    pub fn failing(message: impl Into<String>) -> Self {
+        Self {
+            outcome: FakeLatexOutcome::Failing(message.into()),
+        }
+    }
+
+    pub fn missing() -> Self {
+        Self {
+            outcome: FakeLatexOutcome::Missing,
+        }
+    }
+
+    pub fn hanging() -> Self {
+        Self {
+            outcome: FakeLatexOutcome::Hanging,
+        }
+    }
+}
+
+#[async_trait]
+impl LatexEngine for FakeLatexEngine {
+    async fn compile(
+        &self,
+        _main_tex: &str,
+        _files: &[(String, Vec<u8>)],
+    ) -> Result<LatexOutput, LatexRenderError> {
+        match &self.outcome {
+            FakeLatexOutcome::Ready => Ok(LatexOutput {
+                pdf: b"%PDF-1.4\n%%EOF".to_vec(),
+                log: String::new(),
+            }),
+            FakeLatexOutcome::Failing(message) => Err(LatexRenderError::Compile(message.clone())),
+            FakeLatexOutcome::Missing => Err(LatexRenderError::EngineMissing),
+            FakeLatexOutcome::Hanging => {
+                std::future::pending::<()>().await;
+                unreachable!("pending future never resolves")
+            }
+        }
+    }
+
+    fn available(&self) -> bool {
+        !matches!(self.outcome, FakeLatexOutcome::Missing)
+    }
+}
 
 /// Dimension the test suite's `HashEmbedder` uses. Small on purpose, the
 /// hashing scheme doesn't need anywhere near real embedding sizes.
@@ -45,6 +122,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         token: token.map(|s| s.to_string()),
         cors_origins: cors_origins.iter().map(|s| s.to_string()).collect(),
         local_models: false,
+        tectonic_program: None,
     };
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");
@@ -89,6 +167,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         renderer: Arc::new(tekmeris_core::docs::typst::LocalTypstRenderer),
+        latex: Arc::new(FakeLatexEngine::default()),
     };
     let router = api::router(state.clone());
 

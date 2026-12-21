@@ -6,6 +6,7 @@ use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
 use crate::db::providers::ProviderRecord;
+use crate::docs::latex::LatexEngine;
 use crate::docs::typst::TypstRenderer;
 use crate::literature::LiteratureBaseUrls;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
@@ -73,6 +74,9 @@ pub struct AppState {
     pub vector_sync_running: Arc<std::sync::atomic::AtomicBool>,
     /// Compiles Typst asset sources to PDF + SVG previews.
     pub renderer: Arc<dyn TypstRenderer>,
+    /// Compiles LaTeX asset sources to PDF via the external `tectonic`.
+    /// `available()` is `false` when no `tectonic` was found at startup.
+    pub latex: Arc<dyn LatexEngine>,
 }
 
 /// Default factory used outside tests: picks the provider implementation
