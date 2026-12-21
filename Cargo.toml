@@ -5,3 +5,12 @@ members = ["crates/core", "crates/server", "crates/eval", "app/src-tauri"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+
+# Schlanke Debug-Builds: Die Testbinärdateien binden die ONNX-Laufzeit ein und
+# werden mit vollen Debug-Informationen mehrere hundert MB groß.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false

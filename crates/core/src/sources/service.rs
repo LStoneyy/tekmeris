@@ -13,6 +13,28 @@ use crate::state::AppState;
 /// Hard ceiling on an uploaded file's size.
 pub const MAX_UPLOAD_BYTES: usize = 100 * 1024 * 1024;
 
+/// Hard ceiling on how many chunks a single source may produce. Without
+/// this, one unusually large document (e.g. a 660 000-character PDF) can
+/// hand the embedder thousands of batches to work through, driving the
+/// process's memory and the time until the source is usable arbitrarily
+/// high. A source past the limit fails outright instead of silently
+/// being truncated, so the user knows to split it up.
+pub const MAX_CHUNKS_PER_SOURCE: usize = 3_000;
+
+/// Checks a freshly chunked document against `limit`, returning the
+/// German failure message `ingest_source` should record when it's over.
+/// Split out from `ingest_source` so tests can exercise the limit itself
+/// with a small, fast `limit` instead of generating 3 000+ chunks.
+fn chunk_limit_error(chunk_count: usize, limit: usize) -> Option<String> {
+    if chunk_count > limit {
+        Some(format!(
+            "Die Quelle ist zu groß (mehr als {limit} Abschnitte)."
+        ))
+    } else {
+        None
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum UploadError {
     #[error("unsupported file type")]
@@ -171,6 +193,10 @@ pub async fn ingest_source(state: &AppState, source_id: &str) -> anyhow::Result<
     };
 
     let drafts = chunk_document(&doc, ChunkOptions::default());
+    if let Some(message) = chunk_limit_error(drafts.len(), MAX_CHUNKS_PER_SOURCE) {
+        sources::set_status(&state.pool, source_id, "failed", Some(&message)).await?;
+        return Ok(());
+    }
     sources::replace_chunks(&state.pool, source_id, &drafts).await?;
 
     if let Some(ingestor_used) = doc.ingestor_used {
@@ -348,5 +374,49 @@ mod tests {
 
         let ready = sources::get(&pool, &ready.id).await.unwrap();
         assert_eq!(ready.status, "ready");
+    }
+
+    #[test]
+    fn chunk_limit_error_is_none_within_bounds_and_some_over_it() {
+        assert!(chunk_limit_error(5, 5).is_none());
+        assert_eq!(
+            chunk_limit_error(6, 5).unwrap(),
+            "Die Quelle ist zu groß (mehr als 5 Abschnitte)."
+        );
+    }
+
+    /// A document whose chunk count exceeds the real [`MAX_CHUNKS_PER_SOURCE`]
+    /// must fail ingest outright with the German over-limit message instead
+    /// of indexing a partial/truncated set of chunks.
+    #[tokio::test]
+    async fn ingest_source_fails_a_document_with_too_many_chunks() {
+        let pool = init_test_pool().await;
+        let project = projects::create(&pool, "p", "research", None, None, None)
+            .await
+            .unwrap();
+        let source = sources::create(&pool, &project.id, "text", "Riesig", None)
+            .await
+            .unwrap();
+        sources::set_file_path(&pool, &source.id, "huge.txt")
+            .await
+            .unwrap();
+        let state = test_state(pool.clone(), Arc::new(NoopIndexer)).await;
+        let abs_path = state.files_dir.join("huge.txt");
+        // One paragraph per target-sized chunk, well past the limit.
+        let paragraph = "wort ".repeat(240); // ~1200 chars
+        let huge_text = std::iter::repeat_n(paragraph, MAX_CHUNKS_PER_SOURCE + 50)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        tokio::fs::write(&abs_path, huge_text).await.unwrap();
+
+        ingest_source(&state, &source.id).await.unwrap();
+
+        let record = sources::get(&pool, &source.id).await.unwrap();
+        assert_eq!(record.status, "failed");
+        assert_eq!(
+            record.error.as_deref(),
+            Some("Die Quelle ist zu groß (mehr als 3000 Abschnitte).")
+        );
+        let _ = tokio::fs::remove_file(&abs_path).await;
     }
 }

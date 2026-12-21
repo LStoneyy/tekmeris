@@ -38,7 +38,7 @@ use crate::sources::chunking::ChunkDraft;
 use crate::state::AppState;
 use crate::zotero::{self, ZoteroClient};
 
-use super::decide;
+use super::{decide, RecipeError};
 
 pub const RECIPE_ID: &str = "literature_review";
 
@@ -139,12 +139,17 @@ struct PlanDecision {
     queries: Vec<String>,
 }
 
+/// Plans the search queries. A transport/provider failure (connection
+/// refused, timeout, 5xx - [`RecipeError::Llm`]) is propagated so the
+/// caller can abort the whole recipe instead of silently continuing with
+/// just the topic as the only query; a malformed JSON reply
+/// ([`RecipeError::InvalidResponse`]) still falls back to that.
 async fn plan_queries(
     provider: &Arc<dyn LlmProvider>,
     model: &str,
     capabilities: Option<&ModelCapabilities>,
     topic: &str,
-) -> Vec<String> {
+) -> Result<Vec<String>, RecipeError> {
     let schema = json!({
         "type": "object",
         "properties": {
@@ -176,12 +181,13 @@ async fn plan_queries(
             queries.dedup();
             queries.truncate(5);
             if queries.is_empty() {
-                vec![topic.to_string()]
+                Ok(vec![topic.to_string()])
             } else {
-                queries
+                Ok(queries)
             }
         }
-        Err(_) => vec![topic.to_string()],
+        Err(err @ RecipeError::Llm(_)) => Err(err),
+        Err(_) => Ok(vec![topic.to_string()]),
     }
 }
 
@@ -345,6 +351,10 @@ fn candidate_line(i: usize, c: &Candidate) -> String {
     )
 }
 
+/// Picks which candidates to import. Same error handling as
+/// [`plan_queries`]: a transport/provider failure is propagated so the
+/// recipe aborts instead of silently falling back to "take the top N",
+/// a malformed JSON reply still falls back to that.
 async fn select_candidates(
     provider: &Arc<dyn LlmProvider>,
     model: &str,
@@ -352,7 +362,7 @@ async fn select_candidates(
     topic: &str,
     candidates: &[Candidate],
     max_sources: usize,
-) -> (Vec<usize>, String) {
+) -> Result<(Vec<usize>, String), RecipeError> {
     let schema = json!({
         "type": "object",
         "properties": {
@@ -375,12 +385,16 @@ async fn select_candidates(
          Thema passen. Bevorzuge Kandidaten mit Volltext (Markierung „PDF verfügbar“).\n\n{list}\n\n\
          Antworte mit genau diesem JSON-Format: {{\"selected\": [Zahlen], \"reason\": \"kurz\"}}."
     );
-    let decision = decide::<SelectDecision>(provider, model, capabilities, system, &user, &schema)
-        .await
-        .unwrap_or(SelectDecision {
-            selected: Vec::new(),
-            reason: String::new(),
-        });
+    let decision =
+        match decide::<SelectDecision>(provider, model, capabilities, system, &user, &schema).await
+        {
+            Ok(decision) => decision,
+            Err(err @ RecipeError::Llm(_)) => return Err(err),
+            Err(_) => SelectDecision {
+                selected: Vec::new(),
+                reason: String::new(),
+            },
+        };
 
     let mut seen = HashSet::new();
     let mut selected: Vec<usize> = decision
@@ -394,7 +408,7 @@ async fn select_candidates(
     if selected.is_empty() {
         selected = (0..candidates.len().min(max_sources)).collect();
     }
-    (selected, decision.reason)
+    Ok((selected, decision.reason))
 }
 
 // --- step 4: import --------------------------------------------------------
@@ -599,6 +613,36 @@ fn no_candidates_outcome(
     }
 }
 
+/// Model's chat endpoint itself failed (connection refused, timeout,
+/// 5xx) rather than just answering with something that didn't parse.
+/// Unlike a malformed JSON reply, this must end the run right away with
+/// an `error` event instead of quietly continuing on a fallback that
+/// would otherwise import whatever was found so far: with the model
+/// unreachable there's no way to tell whether a fallback decision is any
+/// good.
+const MODEL_UNREACHABLE: &str = "Das Modell ist nicht erreichbar.";
+
+async fn fail_model_unreachable(
+    events: &mpsc::Sender<AgentEvent>,
+    step_index: usize,
+    error: &RecipeError,
+    registry: CitationRegistry,
+) -> TurnOutcome {
+    let message = format!("{MODEL_UNREACHABLE} {error}");
+    emit(events, step_index, "failed", Some(message.clone())).await;
+    emit_skipped(events, step_index + 1).await;
+    TurnOutcome {
+        content: String::new(),
+        reasoning: String::new(),
+        tool_runs: Vec::new(),
+        citations: registry.entries(),
+        used_labels: Vec::new(),
+        unknown_labels: Vec::new(),
+        status: TurnStatus::Failed(message),
+        verification: None,
+    }
+}
+
 fn cancelled_outcome(registry: &CitationRegistry) -> TurnOutcome {
     TurnOutcome {
         content: String::new(),
@@ -657,13 +701,17 @@ pub async fn run(
         ),
         None => (provider.clone(), model_name.clone(), capabilities.clone()),
     };
-    let queries = plan_queries(
+    let queries = match plan_queries(
         &plan_provider,
         &plan_model,
         plan_caps_owned.as_ref(),
         &topic,
     )
-    .await;
+    .await
+    {
+        Ok(queries) => queries,
+        Err(err) => return fail_model_unreachable(&events, 0, &err, citations.into_inner()).await,
+    };
     emit(
         &events,
         0,
@@ -702,7 +750,7 @@ pub async fn run(
 
     // Step 3: select
     emit(&events, 2, "running", Some(STEP_LABELS[2].to_string())).await;
-    let (selected_idx, reason) = select_candidates(
+    let (selected_idx, reason) = match select_candidates(
         &provider,
         &model_name,
         capabilities.as_ref(),
@@ -710,7 +758,11 @@ pub async fn run(
         &candidates,
         max_sources,
     )
-    .await;
+    .await
+    {
+        Ok(selection) => selection,
+        Err(err) => return fail_model_unreachable(&events, 2, &err, citations.into_inner()).await,
+    };
     emit(
         &events,
         2,
@@ -796,13 +848,10 @@ pub async fn run(
         if cancel.is_cancelled() {
             return cancelled_outcome(&citations.into_inner());
         }
-        let params = SearchParams {
-            project_id: project.id.clone(),
-            query: q.clone(),
-            limit: 8,
-            source_ids: Some(source_ids.clone()),
-            use_reranker: state.reranker.is_some(),
-        };
+        let mut params = SearchParams::new(project.id.clone(), q.clone());
+        params.limit = 8;
+        params.source_ids = Some(source_ids.clone());
+        params.use_reranker = state.reranker.is_some();
         let hits = hybrid_search(
             &state.pool,
             state.embedder.as_deref(),

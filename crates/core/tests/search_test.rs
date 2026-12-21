@@ -432,3 +432,58 @@ async fn hybrid_search_falls_back_to_fts_only_while_the_embedder_is_not_ready() 
         "reranking should be skipped while the reranker is not ready"
     );
 }
+
+/// Reports itself ready (unlike `NotReadyEmbedder`) but takes far longer
+/// to answer a query than any sane timeout, standing in for an embedder
+/// that's busy working through a long indexing batch.
+struct SlowEmbedder {
+    inner: tekmeris_core::retrieval::mock::HashEmbedder,
+    delay: std::time::Duration,
+}
+
+#[async_trait::async_trait]
+impl tekmeris_core::retrieval::Embedder for SlowEmbedder {
+    fn id(&self) -> String {
+        "slow".to_string()
+    }
+
+    fn dim(&self) -> usize {
+        self.inner.dim
+    }
+
+    async fn embed_passages(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.inner.embed_passages(texts).await
+    }
+
+    async fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        tokio::time::sleep(self.delay).await;
+        self.inner.embed_query(text).await
+    }
+}
+
+#[tokio::test]
+async fn hybrid_search_falls_back_to_fts_only_when_the_embedder_times_out() {
+    use tekmeris_core::retrieval::mock::HashEmbedder;
+    use tekmeris_core::retrieval::{hybrid_search, SearchParams};
+
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    let slow_embedder = SlowEmbedder {
+        inner: HashEmbedder::new(32),
+        delay: std::time::Duration::from_secs(60),
+    };
+
+    let mut params = SearchParams::new(project_id, "Mietrecht");
+    params.embed_timeout = std::time::Duration::from_millis(50);
+    let hits = hybrid_search(&app.state.pool, Some(&slow_embedder), None, params)
+        .await
+        .unwrap();
+
+    assert!(!hits.is_empty(), "FTS alone should still find the chunk");
+    assert!(
+        hits[0].vector_rank.is_none(),
+        "vector candidates should be skipped once the embedder times out"
+    );
+}

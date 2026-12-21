@@ -2,6 +2,7 @@
 //! with reciprocal rank fusion, optionally reordered by a reranker.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use serde::Serialize;
 use sqlx::{Row, Sqlite, SqlitePool};
@@ -18,6 +19,13 @@ const FUSED_CANDIDATES: usize = 24;
 const MAX_OVERFETCH: usize = 400;
 const OVERFETCH_FACTOR: usize = 10;
 
+/// How long a search waits for the query embedding before giving up on
+/// the vector half of this request and falling back to full-text-only
+/// results. The embedder's mutex is only ever held for one small indexing
+/// batch at a time, so this is generous headroom for "stuck behind one
+/// batch", not a wait for a whole document to finish indexing.
+const QUERY_EMBED_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone)]
 pub struct SearchParams {
     pub project_id: String,
@@ -25,6 +33,11 @@ pub struct SearchParams {
     pub limit: usize,
     pub source_ids: Option<Vec<String>>,
     pub use_reranker: bool,
+    /// How long to wait for the query embedding before falling back to
+    /// full-text-only results. Defaults to [`QUERY_EMBED_TIMEOUT`];
+    /// exposed so tests can shorten it instead of waiting out the real
+    /// constant against a deliberately slow embedder.
+    pub embed_timeout: Duration,
 }
 
 impl SearchParams {
@@ -35,6 +48,7 @@ impl SearchParams {
             limit: 8,
             source_ids: None,
             use_reranker: true,
+            embed_timeout: QUERY_EMBED_TIMEOUT,
         }
     }
 }
@@ -177,8 +191,16 @@ async fn vector_candidate_ids(
     query: &str,
     source_ids: Option<&[String]>,
     limit: usize,
+    embed_timeout: Duration,
 ) -> anyhow::Result<Vec<String>> {
-    let qvec = embedder.embed_query(query).await?;
+    let qvec = match tokio::time::timeout(embed_timeout, embedder.embed_query(query)).await {
+        Ok(result) => result?,
+        Err(_) => {
+            // Embedder busy (e.g. indexing a long document); don't make
+            // this search wait on it, fall back to full-text-only.
+            return Ok(Vec::new());
+        }
+    };
     let overfetch = (limit * OVERFETCH_FACTOR).min(MAX_OVERFETCH);
     let raw = vector::knn_search(pool, &qvec, overfetch).await?;
     if raw.is_empty() {
@@ -301,6 +323,7 @@ pub async fn hybrid_search(
                 &params.query,
                 source_ids,
                 VECTOR_CANDIDATES,
+                params.embed_timeout,
             )
             .await?
         }
