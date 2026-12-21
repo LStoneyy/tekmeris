@@ -141,7 +141,19 @@ pub async fn import_law(
             )
             .await?
         }
-        None => sources::create(&state.pool, project_id, "law", &title, None).await?,
+        None => {
+            let created = sources::create(&state.pool, project_id, "law", &title, None).await?;
+            let url = format!("https://www.gesetze-im-internet.de/{}/", doc.slug);
+            sources::update(
+                &state.pool,
+                &created.id,
+                sources::SourcePatch {
+                    url: Some(Some(url)),
+                    ..Default::default()
+                },
+            )
+            .await?
+        }
     };
     sources::set_meta(&state.pool, &record.id, &meta_json(&meta)?).await?;
     sources::set_status(&state.pool, &record.id, "processing", None).await?;

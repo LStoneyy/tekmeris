@@ -173,7 +173,14 @@ impl From<GetError> for FetchLawError {
 /// Parses the `gii-toc.xml` index document into its entries. The slug is
 /// the last non-empty path segment of each item's `<link>`.
 fn parse_index_xml(xml: &str) -> Result<Vec<LawIndexEntry>, IndexError> {
-    let doc = roxmltree::Document::parse(xml).map_err(|e| IndexError::Xml(e.to_string()))?;
+    // The published index starts with a DOCTYPE, which roxmltree rejects
+    // unless told otherwise (it never resolves external entities).
+    let opts = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let doc = roxmltree::Document::parse_with_options(xml, opts)
+        .map_err(|e| IndexError::Xml(e.to_string()))?;
     let mut entries = Vec::new();
     for item in doc.descendants().filter(|n| n.has_tag_name("item")) {
         let title = item
@@ -302,6 +309,20 @@ mod tests {
             Some("ustg_1980".to_string())
         );
         assert_eq!(slug_from_link("http://www.gesetze-im-internet.de/"), None);
+    }
+
+    #[test]
+    fn parse_index_xml_accepts_the_published_doctype() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8" ?><!DOCTYPE items SYSTEM "http://www.gesetze-im-internet.de/dtd/1.0/gii-toc.dtd">
+<items>
+<item>
+<title>Umsatzsteuergesetz</title>
+<link>http://www.gesetze-im-internet.de/ustg_1980/xml.zip</link>
+</item>
+</items>"#;
+        let entries = parse_index_xml(xml).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].slug, "ustg_1980");
     }
 
     #[test]
