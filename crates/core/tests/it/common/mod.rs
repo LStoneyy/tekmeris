@@ -8,7 +8,7 @@ use tekmeris_core::docs::office::{OfficeEngine, OfficeOutput};
 use tekmeris_core::docs::outline::SlideOutline;
 use tekmeris_core::legal::{
     parse_law_xml, FetchLawError, GiiLawProvider, IndexError, LawDocument, LawIndexEntry,
-    LawProvider,
+    LawProvider, Norm, NormParagraph,
 };
 use tekmeris_core::llm::{LlmProvider, MockProvider};
 use tekmeris_core::retrieval::mock::{HashEmbedder, OverlapReranker};
@@ -273,17 +273,60 @@ const USTG_FIXTURE: &str = include_str!("../../fixtures/laws/ustg-excerpt.xml");
 /// network.
 pub struct FakeLawProvider {
     doc: std::sync::Mutex<LawDocument>,
+    /// A small synthetic UStDV excerpt (no DTD fixture needed for it:
+    /// just the Absätze the `invoice_items_research` recipe's rule table
+    /// relies on), served under [`Self::USTDV_SLUG`].
+    ustdv_doc: LawDocument,
     failing: std::sync::atomic::AtomicBool,
 }
 
 impl FakeLawProvider {
-    /// The slug the fixture is served under; only slug `fetch` accepts.
+    /// The slug the UStG fixture is served under.
     pub const SLUG: &'static str = "ustg_1980";
+    /// The slug the synthetic UStDV excerpt is served under.
+    pub const USTDV_SLUG: &'static str = "ustdv_1980";
+
+    fn ustdv_fixture() -> LawDocument {
+        LawDocument {
+            slug: Self::USTDV_SLUG.to_string(),
+            abbreviation: "UStDV".to_string(),
+            title: "Umsatzsteuer-Durchführungsverordnung".to_string(),
+            build_date: "1".to_string(),
+            status_note: None,
+            norms: vec![
+                Norm {
+                    designation: "§ 31".to_string(),
+                    heading: Some("Rechnungsangaben".to_string()),
+                    paragraphs: vec![NormParagraph {
+                        number: Some("1".to_string()),
+                        text: "(1) Testtext § 31 Abs. 1 UStDV.".to_string(),
+                    }],
+                },
+                Norm {
+                    designation: "§ 33".to_string(),
+                    heading: Some("Kleinbetragsrechnungen".to_string()),
+                    paragraphs: vec![NormParagraph {
+                        number: None,
+                        text: "Testtext § 33 UStDV.".to_string(),
+                    }],
+                },
+                Norm {
+                    designation: "§ 34a".to_string(),
+                    heading: Some("Rechnungen von Kleinunternehmern".to_string()),
+                    paragraphs: vec![NormParagraph {
+                        number: None,
+                        text: "Testtext § 34a UStDV.".to_string(),
+                    }],
+                },
+            ],
+        }
+    }
 
     pub fn fixture() -> Self {
         let doc = parse_law_xml(USTG_FIXTURE, Self::SLUG).expect("parse UStG fixture");
         Self {
             doc: std::sync::Mutex::new(doc),
+            ustdv_doc: Self::ustdv_fixture(),
             failing: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -314,6 +357,10 @@ impl LawProvider for FakeLawProvider {
                 title: "Umsatzsteuergesetz".to_string(),
             },
             LawIndexEntry {
+                slug: Self::USTDV_SLUG.to_string(),
+                title: "Umsatzsteuer-Durchführungsverordnung".to_string(),
+            },
+            LawIndexEntry {
                 slug: "bgb".to_string(),
                 title: "Bürgerliches Gesetzbuch".to_string(),
             },
@@ -324,9 +371,12 @@ impl LawProvider for FakeLawProvider {
         if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(FetchLawError::Network("fake provider set to fail".into()));
         }
-        if slug != Self::SLUG {
-            return Err(FetchLawError::NotFound);
+        if slug == Self::SLUG {
+            return Ok(self.doc.lock().unwrap().clone());
         }
-        Ok(self.doc.lock().unwrap().clone())
+        if slug == Self::USTDV_SLUG {
+            return Ok(self.ustdv_doc.clone());
+        }
+        Err(FetchLawError::NotFound)
     }
 }

@@ -7,6 +7,7 @@
 //! so persistence, the SSE mapping and the stored message format are all
 //! shared rather than duplicated.
 
+pub mod invoice_items_research;
 pub mod literature_review;
 pub mod slides_from_outline;
 pub mod thesis_scaffold;

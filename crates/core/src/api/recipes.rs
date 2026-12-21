@@ -23,6 +23,9 @@ use crate::db::{chats, messages, models, new_id, projects, providers};
 use crate::error::{ApiError, ApiResult};
 use crate::harness::agent::{AgentEvent, FastModel, TurnStatus};
 use crate::llm::probe::ModelCapabilities;
+use crate::recipes::invoice_items_research::{
+    self, InvoiceItemsResearchDeps, InvoiceItemsResearchRequest,
+};
 use crate::recipes::literature_review::{self, LiteratureReviewDeps, LiteratureReviewRequest};
 use crate::recipes::slides_from_outline::{self, SlidesFromOutlineDeps, SlidesFromOutlineRequest};
 use crate::recipes::thesis_scaffold::{self, ThesisScaffoldDeps, ThesisScaffoldRequest};
@@ -114,6 +117,42 @@ pub async fn list(State(_state): State<AppState>) -> Json<Vec<RecipeInfo>> {
                     }
                 },
                 "required": ["topic"]
+            }),
+        },
+        RecipeInfo {
+            id: invoice_items_research::RECIPE_ID.to_string(),
+            title: "Rechnungspositionen recherchieren".to_string(),
+            description:
+                "Stellt die einschlägigen Normen aus UStG und UStDV zu einem Rechnungsfall \
+                 bereit und leitet daraus zulässige Positionen und Pflichtangaben ab."
+                    .to_string(),
+            modes: vec!["invoice".to_string(), "legal".to_string()],
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "service": { "type": "string", "minLength": 3, "maxLength": 500 },
+                    "supply_kind": {
+                        "type": "string",
+                        "enum": ["service", "goods"],
+                        "default": "service"
+                    },
+                    "customer": {
+                        "type": "string",
+                        "enum": [
+                            "inland_business",
+                            "inland_private",
+                            "eu_business",
+                            "eu_private",
+                            "third_country"
+                        ]
+                    },
+                    "tax_status": {
+                        "type": "string",
+                        "enum": ["kleinunternehmer", "regelbesteuerung"]
+                    },
+                    "notes": { "type": "string" }
+                },
+                "required": ["service", "customer", "tax_status"]
             }),
         },
     ])
@@ -647,6 +686,157 @@ pub async fn slides_from_outline(
                         json!({
                             "code": "internal_error",
                             "message": "Beim Erstellen der Folien ist ein unerwarteter Fehler aufgetreten.",
+                        }),
+                    ))
+                    .await;
+                return;
+            }
+        };
+
+        finish_recipe_run(&pool, &chat_id_for_task, &model_id_owned, &tx, result).await;
+    });
+
+    let stream = async_stream::stream! {
+        while let Some(event) = rx.recv().await {
+            yield Ok::<Event, Infallible>(event);
+        }
+    };
+
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+/// `POST /api/chats/{id}/recipes/invoice_items_research`: runs the
+/// recipe for `chat_id` and streams its progress the same way
+/// [`literature_review`] does.
+pub async fn invoice_items_research(
+    State(state): State<AppState>,
+    Path(chat_id): Path<String>,
+    Json(body): Json<InvoiceItemsResearchRequest>,
+) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    let chat = chats::get(&state.pool, &chat_id).await?;
+    let project = projects::get(&state.pool, &chat.project_id).await?;
+
+    let service = body.service.trim().to_string();
+    if service.chars().count() < 3 || service.chars().count() > 500 {
+        return Err(ApiError::UnprocessableEntity(
+            "service muss zwischen 3 und 500 Zeichen lang sein".into(),
+        ));
+    }
+
+    let model_id = project.main_model_id.clone().ok_or_else(|| {
+        ApiError::UnprocessableEntity(
+            "kein Sprachmodell konfiguriert: main_model_id des Projekts setzen".into(),
+        )
+    })?;
+    let model = models::get(&state.pool, &model_id).await?;
+    let provider_record = providers::get(&state.pool, &model.provider_id).await?;
+    let provider = (state.provider_factory)(&provider_record);
+    let capabilities: Option<ModelCapabilities> = model
+        .capabilities
+        .as_ref()
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+
+    let history = messages::list_for_chat(&state.pool, &chat_id).await?;
+    let seeded_citations = crate::api::messages::seeded_citations_from(&history);
+
+    let user_message = messages::create(
+        &state.pool,
+        &chat_id,
+        "user",
+        &format!("Rechnungspositionen recherchieren: {service}"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .await?;
+    let user_message_response = MessageResponse::from(user_message);
+
+    let cancel_token = tokio_util::sync::CancellationToken::new();
+    {
+        let mut guard = state
+            .running_turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.contains_key(&chat_id) {
+            return Err(ApiError::TurnInProgress);
+        }
+        guard.insert(chat_id.clone(), cancel_token.clone());
+    }
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Event>(64);
+    let running_turns = state.running_turns.clone();
+    let pool = state.pool.clone();
+    let model_id_owned = model.id.clone();
+    let model_name = model.name.clone();
+    let assistant_message_id = new_id();
+    let state_for_run = state.clone();
+    let project_for_run = project.clone();
+    let input = InvoiceItemsResearchRequest {
+        service: service.clone(),
+        ..body
+    };
+    let chat_id_for_task = chat_id.clone();
+
+    tokio::spawn(async move {
+        let _guard = RunningTurnGuard {
+            chat_id: chat_id_for_task.clone(),
+            map: running_turns,
+        };
+
+        let _ = tx
+            .send(sse_event(
+                "message_start",
+                json!({
+                    "user_message": user_message_response,
+                    "assistant_message_id": assistant_message_id,
+                }),
+            ))
+            .await;
+
+        let (agent_tx, mut agent_rx) = tokio::sync::mpsc::channel::<AgentEvent>(64);
+        let forward_tx = tx.clone();
+        let forward_task = tokio::spawn(async move {
+            while let Some(event) = agent_rx.recv().await {
+                let name = event.sse_name();
+                let payload = serde_json::to_value(&event).unwrap_or(Value::Null);
+                let _ = forward_tx.send(sse_event(name, payload)).await;
+            }
+        });
+
+        let deps = InvoiceItemsResearchDeps {
+            state: state_for_run,
+            provider,
+            model_name,
+            capabilities,
+            project: project_for_run,
+            seeded_citations,
+            retrieve_deadline: invoice_items_research::DEFAULT_RETRIEVE_DEADLINE,
+        };
+
+        let run_result = std::panic::AssertUnwindSafe(invoice_items_research::run(
+            deps,
+            input,
+            agent_tx,
+            cancel_token,
+        ))
+        .catch_unwind()
+        .await;
+        let _ = forward_task.await;
+
+        let result = match run_result {
+            Ok(result) => result,
+            Err(_panic) => {
+                tracing::error!(
+                    chat_id = %chat_id_for_task,
+                    "invoice_items_research recipe panicked"
+                );
+                let _ = tx
+                    .send(sse_event(
+                        "error",
+                        json!({
+                            "code": "internal_error",
+                            "message": "Beim Recherchieren der Rechnungspositionen ist ein unerwarteter Fehler aufgetreten.",
                         }),
                     ))
                     .await;

@@ -346,7 +346,7 @@ async fn a_failing_latex_engine_still_ends_in_done_with_the_failure_line() {
 }
 
 #[tokio::test]
-async fn get_recipes_lists_all_three_recipes() {
+async fn get_recipes_lists_all_recipes() {
     let app = build(None).await;
     let resp = app
         .router
@@ -357,11 +357,12 @@ async fn get_recipes_lists_all_three_recipes() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = body_json(resp).await;
     let recipes = body.as_array().unwrap();
-    assert_eq!(recipes.len(), 3, "recipes were: {recipes:?}");
+    assert_eq!(recipes.len(), 4, "recipes were: {recipes:?}");
     let ids: Vec<&str> = recipes.iter().map(|r| r["id"].as_str().unwrap()).collect();
     assert!(ids.contains(&"literature_review"));
     assert!(ids.contains(&"thesis_scaffold"));
     assert!(ids.contains(&"slides_from_outline"));
+    assert!(ids.contains(&"invoice_items_research"));
 
     let thesis = recipes
         .iter()

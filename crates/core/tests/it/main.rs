@@ -13,6 +13,7 @@ mod chat_sse_test;
 mod chunking_pdf_test;
 mod cors_test;
 mod documents_tools_test;
+mod invoice_recipe_test;
 mod laws_test;
 mod learning_test;
 mod literature_test;

@@ -120,6 +120,10 @@ pub fn router(state: AppState) -> Router {
             post(recipes::slides_from_outline),
         )
         .route(
+            "/chats/{id}/recipes/invoice_items_research",
+            post(recipes::invoice_items_research),
+        )
+        .route(
             "/projects/{id}/sources",
             get(sources::list_for_project)
                 .post(sources::create)
