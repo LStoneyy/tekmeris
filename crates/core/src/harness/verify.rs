@@ -293,6 +293,66 @@ fn strip_labels(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+const PAGE_NOTE_PREFIX: &str = "(S. ";
+
+/// Matches a `(S. <digits>)` page note (the form the `write` step's own
+/// citation style appends after a label) at the very start of `chars`,
+/// returning how many characters it spans.
+fn match_page_note(chars: &[char]) -> Option<usize> {
+    let prefix: Vec<char> = PAGE_NOTE_PREFIX.chars().collect();
+    if chars.len() < prefix.len() || chars[..prefix.len()] != prefix[..] {
+        return None;
+    }
+    let mut i = prefix.len();
+    let digits_start = i;
+    while i < chars.len() && chars[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == digits_start {
+        return None;
+    }
+    if chars.get(i) == Some(&')') {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
+/// Strips every `(S. <digits>)` page note out of `text`.
+fn strip_page_notes(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if let Some(consumed) = match_page_note(&chars[i..]) {
+            i += consumed;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The literal marker [`check_quotes_in_sentence`] in the
+/// `literature_review` recipe appends after an unverified quote.
+const SINNGEMAESS_MARKER: &str = "[sinngemäß]";
+
+/// A sentence span is "marker-only" when, after removing `[S<n>]`
+/// citation labels, the literal [`SINNGEMAESS_MARKER`], `(S. <n>)` page
+/// notes and all punctuation, nothing with a letter or digit is left -
+/// i.e. it carries no claim of its own, just leftover markup from an
+/// earlier step (typically a trailing fragment next to a quote that lost
+/// its quotation marks). Such a span gets [`Verdict::NotAClaim`] instead
+/// of being checked as its own (empty) claim; its labels, if any, belong
+/// to whatever real claim sentence precedes it.
+fn is_marker_only_fragment(text: &str) -> bool {
+    let without_labels = strip_labels(text);
+    let without_marker = without_labels.replace(SINNGEMAESS_MARKER, "");
+    let without_page_notes = strip_page_notes(&without_marker);
+    !without_page_notes.chars().any(|c| c.is_alphanumeric())
+}
+
 // --- classification ------------------------------------------------
 
 const META_PREFIXES: &[&str] = &[
@@ -343,6 +403,9 @@ pub fn classify_uncited(sentence: &str, mode: Mode, registry_is_empty: bool) -> 
 /// calls, just the same splitting/classification `verify_answer` does.
 pub fn has_checkable_claims(answer: &str, mode: Mode, registry_is_empty: bool) -> bool {
     split_sentences(answer).iter().any(|span| {
+        if is_marker_only_fragment(&span.text) {
+            return false;
+        }
         let labels = extract_labels(&span.text);
         if !labels.is_empty() {
             return true;
@@ -707,29 +770,43 @@ pub async fn verify_answer(input: VerifyInput<'_>) -> VerificationReport {
         .map(|e| (e.label.as_str(), e))
         .collect();
 
-    let mut checks: Vec<SentenceCheck> = spans
-        .iter()
-        .map(|span| {
-            let labels = extract_labels(&span.text);
-            let verdict = if labels.is_empty() {
-                classify_uncited(&span.text, input.mode, registry_empty)
-            } else {
-                Verdict::Unchecked
-            };
-            SentenceCheck {
-                start: span.start,
-                end: span.end,
-                text: span.text.clone(),
-                labels,
-                verdict,
-                note: None,
+    let mut checks: Vec<SentenceCheck> = Vec::with_capacity(spans.len());
+    // Index of the most recent check that is an actual claim (cited or
+    // not) rather than `NotAClaim` - where a marker-only fragment's own
+    // labels, if it has any, get merged into.
+    let mut last_claim_idx: Option<usize> = None;
+    for span in &spans {
+        let labels = extract_labels(&span.text);
+        let marker_only = is_marker_only_fragment(&span.text);
+        let verdict = if marker_only {
+            Verdict::NotAClaim
+        } else if labels.is_empty() {
+            classify_uncited(&span.text, input.mode, registry_empty)
+        } else {
+            Verdict::Unchecked
+        };
+        if marker_only && !labels.is_empty() {
+            if let Some(prev_idx) = last_claim_idx {
+                checks[prev_idx].labels.extend(labels.clone());
             }
-        })
-        .collect();
+        }
+        let idx = checks.len();
+        checks.push(SentenceCheck {
+            start: span.start,
+            end: span.end,
+            text: span.text.clone(),
+            labels,
+            verdict,
+            note: None,
+        });
+        if verdict != Verdict::NotAClaim {
+            last_claim_idx = Some(idx);
+        }
+    }
 
     let mut claims: Vec<Claim> = Vec::new();
     for (idx, check) in checks.iter_mut().enumerate() {
-        if check.labels.is_empty() {
+        if check.labels.is_empty() || check.verdict == Verdict::NotAClaim {
             continue;
         }
         let mut evidence = Vec::new();
@@ -1451,6 +1528,48 @@ mod tests {
         })
         .await;
         assert_eq!(report.counts.uncited, 1);
+    }
+
+    #[test]
+    fn marker_only_fragment_detection_ignores_labels_marker_page_notes_and_punctuation() {
+        assert!(is_marker_only_fragment("[sinngemäß] [S8] (S. 5)."));
+        assert!(is_marker_only_fragment("…"));
+        assert!(!is_marker_only_fragment("Text [sinngemäß] [S8] (S. 5)."));
+    }
+
+    #[tokio::test]
+    async fn a_marker_only_fragment_is_not_a_claim_and_its_label_joins_the_preceding_claim() {
+        let entries = vec![entry("S1", "c1"), entry("S8", "c2")];
+        let mut chunk_texts = HashMap::new();
+        chunk_texts.insert(
+            "c1".to_string(),
+            "Die Stadt wird spürbar wärmer.".to_string(),
+        );
+        chunk_texts.insert("c2".to_string(), "Zusätzliche Belegstelle.".to_string());
+
+        // The second "sentence" is only leftover markup from quote
+        // verification (a quote that lost its quotation marks, plus its
+        // citation and page note) - carrying its own label [S8] but no
+        // claim of its own.
+        let answer = "Die Stadt wird wärmer [S1]. [sinngemäß] [S8] (S. 5).";
+        let report = verify_answer(VerifyInput {
+            answer,
+            mode: Mode::Research,
+            entries: &entries,
+            chunk_texts: &chunk_texts,
+            checker: None,
+            reranker: None,
+        })
+        .await;
+
+        assert_eq!(report.sentences.len(), 2, "report was: {report:?}");
+        assert_eq!(
+            report.sentences[0].labels,
+            vec!["S1".to_string(), "S8".to_string()],
+            "the fragment's label must join the preceding claim"
+        );
+        assert_ne!(report.sentences[0].verdict, Verdict::NotAClaim);
+        assert_eq!(report.sentences[1].verdict, Verdict::NotAClaim);
     }
 
     #[tokio::test]

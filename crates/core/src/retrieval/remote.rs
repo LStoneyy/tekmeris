@@ -27,6 +27,11 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// batch is split and the results are reassembled in the original order.
 const MAX_BATCH: usize = 32;
 
+/// Hard cap on how much of one input text is ever sent to the embedding
+/// service; a chunk/query longer than this is truncated first. Bounds
+/// the request body size regardless of what callers pass in.
+const MAX_INPUT_CHARS: usize = 32_000;
+
 /// Hard cap on how much of an `/embeddings` response is ever buffered.
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -47,6 +52,16 @@ struct RemoteConfig {
     base_url: String,
     api_key: Option<String>,
     model: String,
+}
+
+/// Truncates `text` to at most `max_chars` characters (not bytes), on a
+/// char boundary, so a request never sends more than that to the
+/// embedding service.
+fn truncate_chars(text: &str, max_chars: usize) -> &str {
+    match text.char_indices().nth(max_chars) {
+        Some((byte_idx, _)) => &text[..byte_idx],
+        None => text,
+    }
 }
 
 fn non_empty(v: Option<&serde_json::Value>) -> Option<String> {
@@ -125,6 +140,11 @@ pub struct RemoteEmbedder {
     client: reqwest::Client,
     request_timeout: Duration,
     cached: RwLock<Option<Cached>>,
+    /// Held across the probe request in [`ensure_ready`](Self::ensure_ready)
+    /// so two callers racing to learn the dimension at the same time
+    /// (e.g. two concurrent searches right after a model change) send
+    /// exactly one probe request between them instead of one each.
+    probe_lock: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for RemoteEmbedder {
@@ -154,6 +174,7 @@ impl RemoteEmbedder {
             client,
             request_timeout,
             cached: RwLock::new(None),
+            probe_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -164,26 +185,38 @@ impl RemoteEmbedder {
         let Some(cfg) = load_config(&self.pool).await? else {
             return Ok(None);
         };
-        let needs_probe = {
-            let cached = self.cached.read().unwrap();
-            !matches!(cached.as_ref(), Some(c) if c.base_url == cfg.base_url && c.model == cfg.model)
-        };
-        if needs_probe {
-            let vectors = self
-                .request_batch(&cfg, &[PROBE_TEXT.to_string()], None)
-                .await?;
-            let dim = vectors
-                .into_iter()
-                .next()
-                .ok_or_else(|| anyhow::anyhow!("probe response carried no vector"))?
-                .len();
-            *self.cached.write().unwrap() = Some(Cached {
-                base_url: cfg.base_url.clone(),
-                model: cfg.model.clone(),
-                dim,
-            });
+        if self.matches_cached(&cfg) {
+            return Ok(Some(cfg));
         }
+        // Serialise the actual probe: a second caller that arrives while
+        // one is already in flight waits for it instead of sending its
+        // own, then re-checks the cache (now populated) before deciding
+        // whether it still needs to probe itself.
+        let _guard = self.probe_lock.lock().await;
+        if self.matches_cached(&cfg) {
+            return Ok(Some(cfg));
+        }
+        let vectors = self
+            .request_batch(&cfg, &[PROBE_TEXT.to_string()], None)
+            .await?;
+        let dim = vectors
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("probe response carried no vector"))?
+            .len();
+        *self.cached.write().unwrap() = Some(Cached {
+            base_url: cfg.base_url.clone(),
+            model: cfg.model.clone(),
+            dim,
+        });
         Ok(Some(cfg))
+    }
+
+    /// Whether the cached dimension was already learned for exactly this
+    /// base URL/model.
+    fn matches_cached(&self, cfg: &RemoteConfig) -> bool {
+        let cached = self.cached.read().unwrap();
+        matches!(cached.as_ref(), Some(c) if c.base_url == cfg.base_url && c.model == cfg.model)
     }
 
     fn cached_dim(&self) -> usize {
@@ -220,6 +253,10 @@ impl RemoteEmbedder {
         expected_dim: Option<usize>,
     ) -> anyhow::Result<Vec<Vec<f32>>> {
         let url = format!("{}/embeddings", cfg.base_url);
+        let truncated: Vec<&str> = batch
+            .iter()
+            .map(|t| truncate_chars(t, MAX_INPUT_CHARS))
+            .collect();
         let mut req = self
             .client
             .post(url)
@@ -228,7 +265,7 @@ impl RemoteEmbedder {
                 reqwest::header::USER_AGENT,
                 crate::llm::http_client::user_agent(),
             )
-            .json(&json!({ "model": cfg.model, "input": batch }));
+            .json(&json!({ "model": cfg.model, "input": truncated }));
         if let Some(key) = cfg.api_key.as_deref().filter(|k| !k.is_empty()) {
             req = req.bearer_auth(key);
         }
@@ -258,6 +295,12 @@ impl RemoteEmbedder {
             .or_else(|| data.first().map(|d| d.embedding.len()))
             .unwrap_or(0);
         for d in &data {
+            if d.embedding.is_empty() {
+                anyhow::bail!("Einbettungsdienst lieferte einen leeren Vektor");
+            }
+            if d.embedding.iter().any(|v| !v.is_finite()) {
+                anyhow::bail!("Einbettungsdienst lieferte ungültige Werte");
+            }
             if d.embedding.len() != dim {
                 anyhow::bail!(
                     "embedding dimension mismatch: expected {dim}, got {}",
@@ -335,6 +378,8 @@ impl Embedder for RemoteEmbedder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
     use crate::db::init_test_pool;
     use crate::llm::http_client::{build_client, HttpTimeouts};
     use serde_json::Value;
@@ -700,5 +745,111 @@ mod tests {
         let embedder = RemoteEmbedder::new(pool, client());
         let debug = format!("{embedder:?}");
         assert!(!debug.contains("super-secret-key"));
+    }
+
+    #[tokio::test]
+    async fn an_empty_vector_is_an_error_and_never_caches_dimension_zero() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"data":[{"embedding":[],"index":0}]}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+
+        let pool = init_test_pool().await;
+        set_mode_remote(&pool, &server.uri(), "test-model").await;
+        let embedder = RemoteEmbedder::new(pool, client());
+
+        let err = embedder.prepare().await.unwrap_err();
+        assert!(err.to_string().contains("leeren Vektor"), "err: {err}");
+        assert_eq!(embedder.dim(), 0);
+        assert!(!embedder.is_ready());
+    }
+
+    #[tokio::test]
+    async fn a_non_finite_value_in_the_vector_is_an_error() {
+        let server = MockServer::start().await;
+        // `1e400` is syntactically a valid JSON number, but out of range
+        // for both `f64` and `f32` - serde_json already rejects it while
+        // decoding (a literal `NaN`/`Infinity` is not valid JSON syntax
+        // at all, so that path can't even be exercised this way), which
+        // is exactly the kind of malformed-response error this must
+        // still surface as, dimension never cached either way.
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"data":[{"embedding":[1e400,0.0],"index":0}]}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+
+        let pool = init_test_pool().await;
+        set_mode_remote(&pool, &server.uri(), "test-model").await;
+        let embedder = RemoteEmbedder::new(pool, client());
+
+        let err = embedder.prepare().await.unwrap_err();
+        assert!(!err.to_string().is_empty(), "err: {err}");
+        assert_eq!(embedder.dim(), 0);
+    }
+
+    #[tokio::test]
+    async fn long_input_texts_are_truncated_before_being_sent() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(move |req: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let input = body["input"][0].as_str().unwrap();
+                if input.chars().count() <= 32_000 {
+                    ResponseTemplate::new(200).set_body_json(embedding_response(&[vec![1.0]]))
+                } else {
+                    ResponseTemplate::new(500)
+                }
+            })
+            .mount(&server)
+            .await;
+
+        let pool = init_test_pool().await;
+        set_mode_remote(&pool, &server.uri(), "test-model").await;
+        let embedder = RemoteEmbedder::new(pool, client());
+        embedder.prepare().await.unwrap();
+
+        let huge_text = "a".repeat(100_000);
+        embedder.embed_query(&huge_text).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn concurrent_prepare_calls_probe_only_once() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(embedding_response(&[vec![0.1, 0.2]])),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let pool = init_test_pool().await;
+        set_mode_remote(&pool, &server.uri(), "test-model").await;
+        let embedder = Arc::new(RemoteEmbedder::new(pool, client()));
+
+        let (a, b) = {
+            let e1 = embedder.clone();
+            let e2 = embedder.clone();
+            tokio::join!(
+                tokio::spawn(async move { e1.prepare().await }),
+                tokio::spawn(async move { e2.prepare().await })
+            )
+        };
+        a.unwrap().unwrap();
+        b.unwrap().unwrap();
+        assert_eq!(embedder.dim(), 2);
+
+        server.verify().await;
     }
 }

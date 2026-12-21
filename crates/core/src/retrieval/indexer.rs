@@ -64,12 +64,19 @@ impl ChunkIndexer for VectorIndexer {
         vector::delete_orphan_vectors(pool).await?;
 
         let rows = chunk_rows_for_source(pool, source_id).await?;
-        let rowids: Vec<i64> = rows.iter().map(|(rowid, _)| *rowid).collect();
-        vector::delete_vectors(pool, &rowids).await?;
         if rows.is_empty() {
+            // Nothing to embed, and (per `delete_orphan_vectors` above)
+            // this source has no rowid left for a stale vector to point
+            // at either.
             return Ok(());
         }
 
+        // Embed everything first, and only touch the vector table once
+        // every batch has actually succeeded: deleting the old vectors
+        // up front (as this used to do) would leave a source with no
+        // vectors at all the moment any batch failed, even though its
+        // previous vectors were still perfectly usable for search.
+        let rowids: Vec<i64> = rows.iter().map(|(rowid, _)| *rowid).collect();
         let texts: Vec<String> = rows.iter().map(|(_, text)| text.clone()).collect();
         let mut vectors = Vec::with_capacity(texts.len());
         for batch in texts.chunks(EMBED_BATCH_SIZE) {
@@ -79,13 +86,14 @@ impl ChunkIndexer for VectorIndexer {
                     tracing::warn!(
                         error = %err,
                         source_id,
-                        "embedding batch failed, skipping vector indexing for this source"
+                        "embedding batch failed, leaving this source's existing vectors untouched"
                     );
                     return Ok(());
                 }
             }
         }
 
+        vector::delete_vectors(pool, &rowids).await?;
         let pairs: Vec<(i64, Vec<f32>)> = rowids.into_iter().zip(vectors).collect();
         vector::upsert_vectors(pool, &pairs).await?;
         Ok(())
@@ -200,6 +208,31 @@ mod tests {
         }
     }
 
+    /// Same `id()`/`dim()` as [`FailingEmbedEmbedder`] (so re-indexing with
+    /// it never rebuilds the vector table out from under the follow-up
+    /// failing run), but actually embeds successfully - used to seed a
+    /// source with real vectors before the failure case runs.
+    struct WorkingEmbedder;
+
+    #[async_trait]
+    impl Embedder for WorkingEmbedder {
+        fn id(&self) -> String {
+            "failing-embed".to_string()
+        }
+
+        fn dim(&self) -> usize {
+            8
+        }
+
+        async fn embed_passages(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+            Ok(texts.iter().map(|_| vec![1.0; 8]).collect())
+        }
+
+        async fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+            Ok(vec![1.0; 8])
+        }
+    }
+
     async fn source_with_one_chunk(pool: &SqlitePool) -> String {
         let project = projects::create(pool, "p", "research", None, None, None)
             .await
@@ -258,5 +291,25 @@ mod tests {
         indexer.index_source(&pool, &source_id).await.unwrap();
 
         assert_eq!(vector::vector_count(&pool).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn index_source_leaves_existing_vectors_untouched_when_embedding_fails() {
+        crate::retrieval::vector::ensure_vec_extension_registered();
+        let pool = init_test_pool().await;
+        let source_id = source_with_one_chunk(&pool).await;
+
+        let working = VectorIndexer::new(Arc::new(WorkingEmbedder));
+        working.index_source(&pool, &source_id).await.unwrap();
+        assert_eq!(vector::vector_count(&pool).await.unwrap(), 1);
+
+        let failing = VectorIndexer::new(Arc::new(FailingEmbedEmbedder));
+        failing.index_source(&pool, &source_id).await.unwrap();
+
+        assert_eq!(
+            vector::vector_count(&pool).await.unwrap(),
+            1,
+            "a failed re-embed must not delete the vectors that were already there"
+        );
     }
 }

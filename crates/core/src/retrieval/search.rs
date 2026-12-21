@@ -346,8 +346,15 @@ pub async fn hybrid_search(
 
     let vector_ids = match embedder {
         Some(embedder) if vector_half_ready(embedder, params.embed_timeout).await => {
-            match vector::ensure_index_for_embedder(pool, embedder).await {
-                Ok(_) => vector_candidate_ids(
+            // Read-only: a search must never create, drop or rebuild the
+            // vector table itself (that's `retrieval::sync_vector_index`'s
+            // job, run once at startup and once in the background after a
+            // `embedding.*` setting changes). If the table doesn't match
+            // what `embedder` currently reports, that sync just hasn't
+            // caught up yet - fall back to full-text-only for this search
+            // rather than touch the index from here.
+            match vector::index_matches_embedder(pool, embedder).await {
+                Ok(true) => vector_candidate_ids(
                     pool,
                     embedder,
                     &params.project_id,
@@ -361,8 +368,9 @@ pub async fn hybrid_search(
                     tracing::warn!(error = %err, "vector search failed, falling back to full-text-only results");
                     Vec::new()
                 }),
+                Ok(false) => Vec::new(),
                 Err(err) => {
-                    tracing::warn!(error = %err, "failed to ensure the vector index, falling back to full-text-only results");
+                    tracing::warn!(error = %err, "failed to check the vector index, falling back to full-text-only results");
                     Vec::new()
                 }
             }
@@ -483,5 +491,88 @@ mod tests {
     fn fts_match_is_none_for_empty_or_too_short_query() {
         assert!(build_fts_match("").is_none());
         assert!(build_fts_match("a i").is_none());
+    }
+
+    #[tokio::test]
+    async fn hybrid_search_never_drops_the_vector_table_when_the_embedder_changed() {
+        use crate::db::{init_test_pool, projects, sources};
+        use crate::retrieval::mock::HashEmbedder;
+        use crate::sources::chunking::ChunkDraft;
+
+        vector::ensure_vec_extension_registered();
+        let pool = init_test_pool().await;
+        let project = projects::create(&pool, "p", "research", None, None, None)
+            .await
+            .unwrap();
+        let source = sources::create(&pool, &project.id, "text", "note", None)
+            .await
+            .unwrap();
+        sources::replace_chunks(
+            &pool,
+            &source.id,
+            &[ChunkDraft {
+                ordinal: 0,
+                text: "Städtische Wärmeinsel im Sommer".to_string(),
+                page_from: None,
+                page_to: None,
+                section: None,
+                token_count: 4,
+            }],
+        )
+        .await
+        .unwrap();
+        sources::set_status(&pool, &source.id, "ready", None)
+            .await
+            .unwrap();
+
+        let rowid: i64 = sqlx::query_scalar("SELECT rowid FROM chunks WHERE source_id = ?1")
+            .bind(&source.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        let embedder_a = HashEmbedder::new(8);
+        vector::ensure_index_for_embedder(&pool, &embedder_a)
+            .await
+            .unwrap();
+        let vec_a = embedder_a
+            .embed_query("Städtische Wärmeinsel im Sommer")
+            .await
+            .unwrap();
+        vector::upsert_vectors(&pool, &[(rowid, vec_a)])
+            .await
+            .unwrap();
+        assert_eq!(vector::vector_count(&pool).await.unwrap(), 1);
+
+        let mut params = SearchParams::new(project.id.clone(), "Wärmeinsel".to_string());
+        params.use_reranker = false;
+        let hits = hybrid_search(&pool, Some(&embedder_a as &dyn Embedder), None, params)
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(
+            hits[0].vector_rank.is_some(),
+            "vector half should contribute while the index matches"
+        );
+
+        // A different embedder (as if `embedding.model` had just been
+        // changed) - `hybrid_search` must fall back to full-text-only
+        // instead of ever touching the table itself.
+        let embedder_b = HashEmbedder::new(16);
+        let mut params2 = SearchParams::new(project.id.clone(), "Wärmeinsel".to_string());
+        params2.use_reranker = false;
+        let hits2 = hybrid_search(&pool, Some(&embedder_b as &dyn Embedder), None, params2)
+            .await
+            .unwrap();
+        assert_eq!(hits2.len(), 1, "full-text still finds the chunk");
+        assert!(
+            hits2[0].vector_rank.is_none(),
+            "vector half must be skipped, not rebuilt, for the mismatched embedder"
+        );
+        assert_eq!(
+            vector::vector_count(&pool).await.unwrap(),
+            1,
+            "the search itself must never drop the vector table"
+        );
     }
 }

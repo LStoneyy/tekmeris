@@ -637,18 +637,98 @@ fn split_inner_segments(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Below this many normalised characters, a segment match must land on
+/// a word boundary (not preceded/followed by another letter or digit):
+/// a short string is a common substring of unrelated words, so a bare
+/// `contains` could otherwise "verify" a fabricated short segment that
+/// merely happens to occur inside some longer, unrelated word.
+const SHORT_SEGMENT_CHAR_THRESHOLD: usize = 4;
+
+/// Removes every whitespace character and dash/hyphen variant from an
+/// already-[`normalize_for_match`]d string. A second-chance comparison
+/// for PDF hyphenation across a line break that the dash-at-newline join
+/// in `normalize_for_match` alone doesn't catch - e.g. when the line
+/// break left a space after the hyphen (`Vegetations- möglichkeiten`) or
+/// before the continuation word on the next line, rather than the
+/// hyphen running straight into it.
+fn squeeze_for_match(normalized: &str) -> String {
+    normalized
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
+/// Finds `needle` in `haystack` (both already normalised/squeezed, as
+/// char slices) at or after char index `from`, returning the char index
+/// right after the match. Below [`SHORT_SEGMENT_CHAR_THRESHOLD`]
+/// characters, only a match that sits on a word boundary at both ends
+/// counts (see that constant's doc).
+fn find_segment_from(haystack: &[char], needle: &[char], from: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(from);
+    }
+    let require_word_boundary = needle.len() < SHORT_SEGMENT_CHAR_THRESHOLD;
+    let mut start = from;
+    while start + needle.len() <= haystack.len() {
+        if haystack[start..start + needle.len()] == *needle {
+            let end = start + needle.len();
+            let boundary_ok = !require_word_boundary
+                || ((start == 0 || !haystack[start - 1].is_alphanumeric())
+                    && (end == haystack.len() || !haystack[end].is_alphanumeric()));
+            if boundary_ok {
+                return Some(end);
+            }
+        }
+        start += 1;
+    }
+    None
+}
+
+/// Whether every one of `segments` occurs in `haystack`, in order (each
+/// one found only after the end of the previous match) - the shared
+/// order rule both the normalised and the squeezed comparison pass use.
+fn segments_verified_in_order(segments: &[Vec<char>], haystack: &[char]) -> bool {
+    let mut cursor = 0usize;
+    for segment in segments {
+        match find_segment_from(haystack, segment, cursor) {
+            Some(end) => cursor = end,
+            None => return false,
+        }
+    }
+    true
+}
+
 /// Whether `stripped_quote` (already ellipsis/punctuation-trimmed) is
-/// verbatim in one of `chunk_texts`: every inner-ellipsis segment of at
-/// least [`MIN_VERIFIABLE_QUOTE_CHARS`] normalised characters must occur
-/// in the same chunk text; shorter segments (e.g. one word left over
-/// after a split) are not required to.
+/// verbatim in one of `chunk_texts`: every inner-ellipsis segment must
+/// occur, in order, in the same chunk text - first checked after the
+/// usual normalisation, and, only if that fails, a second time against a
+/// further-[`squeeze_for_match`]d form of both sides (catching PDF
+/// hyphenation a plain normalised comparison misses).
 fn quote_is_verified(stripped_quote: &str, chunk_texts: &[&str]) -> bool {
-    let normalized_chunks: Vec<String> =
-        chunk_texts.iter().map(|t| normalize_for_match(t)).collect();
-    split_inner_segments(stripped_quote).iter().all(|segment| {
-        let normalized = normalize_for_match(segment);
-        normalized.chars().count() < MIN_VERIFIABLE_QUOTE_CHARS
-            || normalized_chunks.iter().any(|t| t.contains(&normalized))
+    let segments = split_inner_segments(stripped_quote);
+    let normalized_segments: Vec<Vec<char>> = segments
+        .iter()
+        .map(|s| normalize_for_match(s).chars().collect())
+        .collect();
+    let squeezed_segments: Vec<Vec<char>> = normalized_segments
+        .iter()
+        .map(|s| {
+            squeeze_for_match(&s.iter().collect::<String>())
+                .chars()
+                .collect()
+        })
+        .collect();
+
+    chunk_texts.iter().any(|text| {
+        let normalized_chunk: Vec<char> = normalize_for_match(text).chars().collect();
+        if segments_verified_in_order(&normalized_segments, &normalized_chunk) {
+            return true;
+        }
+        let squeezed_chunk: Vec<char> =
+            squeeze_for_match(&normalized_chunk.iter().collect::<String>())
+                .chars()
+                .collect();
+        segments_verified_in_order(&squeezed_segments, &squeezed_chunk)
     })
 }
 
@@ -1558,6 +1638,85 @@ mod tests {
         let (out, unverified) = verify_quotes(text, &entries, &chunks);
         assert_eq!(unverified, 0);
         assert_eq!(out, text);
+    }
+
+    #[test]
+    fn a_short_fabricated_inner_segment_is_marked_sinngemaess_even_under_twelve_chars() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Die Messung erfolgte im Freiland unter kontrollierten Bedingungen.".to_string(),
+        );
+        let text = "Es zeigt sich: „Die Messung erfolgte im Freiland … xyz“ [S1].";
+        let (out, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 1, "out was: {out}");
+        assert!(out.contains("[sinngemäß]"), "out was: {out}");
+    }
+
+    #[test]
+    fn inner_segments_found_only_out_of_order_are_marked_sinngemaess() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Zuerst kommt der Satzanfang in der Einleitung, und ganz am Ende folgt der Schluss des Kapitels."
+                .to_string(),
+        );
+        // The chunk has "Satzanfang ..." before "Schluss ...", but the
+        // quote claims them in the reverse order.
+        let text =
+            "Es zeigt sich: „der Schluss des Kapitels … der Satzanfang in der Einleitung“ [S1].";
+        let (out, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 1, "out was: {out}");
+        assert!(out.contains("[sinngemäß]"), "out was: {out}");
+    }
+
+    #[test]
+    fn inner_segments_found_in_their_real_order_are_kept() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Zuerst kommt der Satzanfang in der Einleitung, und ganz am Ende folgt der Schluss des Kapitels."
+                .to_string(),
+        );
+        let text =
+            "Es zeigt sich: „der Satzanfang in der Einleitung … der Schluss des Kapitels“ [S1].";
+        let (out, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0, "out was: {out}");
+        assert!(out.contains('„'), "out was: {out}");
+    }
+
+    #[test]
+    fn hyphenation_with_a_space_right_after_the_hyphen_still_counts_as_a_match() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Vegetations- möglichkeiten sind im Garten vorhanden und vielfältig.".to_string(),
+        );
+        let text = "Es zeigt sich: „Vegetationsmöglichkeiten sind im Garten vorhanden und vielfältig“ [S1].";
+        let (out, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0, "out was: {out}");
+    }
+
+    #[test]
+    fn hyphenation_with_a_space_after_the_line_break_still_counts_as_a_match() {
+        let mut entries = HashMap::new();
+        entries.insert("S1".to_string(), entry("S1", "c1"));
+        let mut chunks = HashMap::new();
+        chunks.insert(
+            "c1".to_string(),
+            "Vegetations-\n möglichkeiten sind im Garten vorhanden und vielfältig.".to_string(),
+        );
+        let text = "Es zeigt sich: „Vegetationsmöglichkeiten sind im Garten vorhanden und vielfältig“ [S1].";
+        let (out, unverified) = verify_quotes(text, &entries, &chunks);
+        assert_eq!(unverified, 0, "out was: {out}");
     }
 
     fn entry_with_page(label: &str, title: &str, page: Option<i64>) -> CitationEntry {

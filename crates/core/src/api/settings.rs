@@ -39,6 +39,17 @@ pub async fn put(
         return Ok(Json(value));
     }
     settings::set(&state.pool, &key, &value).await?;
+    // A changed `embedding.*` setting (mode, base URL, model, API key)
+    // can mean a different model/dimension is now active: sync the
+    // vector table for it in the background rather than block this
+    // response on a probe/reindex that may take a while (or fail if the
+    // new endpoint isn't reachable yet).
+    if key.starts_with("embedding.") {
+        let state = state.clone();
+        tokio::spawn(async move {
+            crate::retrieval::sync_vector_index(&state).await;
+        });
+    }
     Ok(Json(value))
 }
 

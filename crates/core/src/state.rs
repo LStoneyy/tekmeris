@@ -65,6 +65,11 @@ pub struct AppState {
     /// The agent turn currently running for a chat, keyed by chat id, so
     /// a cancel request or a second message on the same chat can find it.
     pub running_turns: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    /// Guards `retrieval::sync_vector_index` against two runs overlapping
+    /// (e.g. the startup task and a settings-triggered sync, or two
+    /// `embedding.*` writes in quick succession): `true` for the whole
+    /// duration of one run, including any reindexing it triggers.
+    pub vector_sync_running: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Default factory used outside tests: picks the provider implementation

@@ -120,62 +120,8 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         None => Arc::new(NoopIndexer),
     };
 
-    // Getting the embedder/reranker ready (loading local ONNX weights -
-    // possibly downloading ~2 GB on first use - or reaching a remote
-    // `/embeddings` endpoint and learning its dimension) can take a while
-    // and, for a remote endpoint that isn't running yet, may simply fail.
-    // Doing that inline here would hold up server startup for just as
-    // long, so it happens once in the background instead; `hybrid_search`
-    // and `VectorIndexer::index_source` already call `prepare()`
-    // themselves and cope with it not being ready yet.
-    if embedder.is_some() || reranker.is_some() {
-        let embedder = embedder.clone();
-        let reranker = reranker.clone();
-        let pool = pool.clone();
-        let indexer = indexer.clone();
-        tokio::spawn(async move {
-            if let Some(embedder) = &embedder {
-                match embedder.prepare().await {
-                    Ok(true) => {
-                        if let Err(err) = embedder.embed_query("warm up").await {
-                            tracing::warn!(error = %err, "embedder warm-up failed");
-                        }
-                        match vector::ensure_index_for_embedder(&pool, embedder.as_ref()).await {
-                            Ok(true) => {
-                                if let Err(err) =
-                                    retrieval::reindex_all_ready_sources(&pool, indexer.as_ref())
-                                        .await
-                                {
-                                    tracing::error!(error = %err, "background reindex after model change failed");
-                                }
-                            }
-                            Ok(false) => {}
-                            Err(err) => {
-                                tracing::warn!(error = %err, "failed to ensure the vector index")
-                            }
-                        }
-                    }
-                    Ok(false) => tracing::info!(
-                        "embedding is not configured; search runs full-text-only until it is"
-                    ),
-                    Err(err) => tracing::warn!(
-                        error = %err,
-                        "embedder not reachable at startup; search runs full-text-only until it is"
-                    ),
-                }
-            }
-            if let Some(reranker) = &reranker {
-                if let Err(err) = reranker
-                    .rerank("warm up", vec!["warm up".to_string()])
-                    .await
-                {
-                    tracing::warn!(error = %err, "reranker warm-up failed");
-                }
-            }
-        });
-    }
-
-    Ok(AppState {
+    let has_embedder_or_reranker = embedder.is_some() || reranker.is_some();
+    let state = AppState {
         pool,
         token: config.token.clone(),
         provider_factory,
@@ -192,7 +138,33 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         recipe_fetch_override: None,
         tools: Arc::new(crate::tools::ToolRegistry::builtin()),
         running_turns: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-    })
+        vector_sync_running: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
+
+    // Getting the embedder/reranker ready (loading local ONNX weights -
+    // possibly downloading ~2 GB on first use - or reaching a remote
+    // `/embeddings` endpoint and learning its dimension) can take a while
+    // and, for a remote endpoint that isn't running yet, may simply fail.
+    // Doing that inline here would hold up server startup for just as
+    // long, so it happens once in the background instead; `hybrid_search`
+    // and `VectorIndexer::index_source` already call `prepare()`
+    // themselves and cope with it not being ready yet.
+    if has_embedder_or_reranker {
+        let background_state = state.clone();
+        tokio::spawn(async move {
+            retrieval::sync_vector_index(&background_state).await;
+            if let Some(reranker) = &background_state.reranker {
+                if let Err(err) = reranker
+                    .rerank("warm up", vec!["warm up".to_string()])
+                    .await
+                {
+                    tracing::warn!(error = %err, "reranker warm-up failed");
+                }
+            }
+        });
+    }
+
+    Ok(state)
 }
 
 /// Builds state and serves the API on an already-bound listener. Letting

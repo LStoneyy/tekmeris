@@ -99,6 +99,27 @@ pub async fn ensure_index_for_embedder(
     Ok(true)
 }
 
+/// Read-only check for whether the vector table already matches
+/// `embedder`'s model/dimension and actually exists. Unlike
+/// [`ensure_index_for_embedder`], this never creates, drops or otherwise
+/// writes to the table - for callers (namely `hybrid_search`) that must
+/// never rebuild the index themselves, only decide whether to use it as
+/// is or skip the vector half of a search for now.
+pub async fn index_matches_embedder(
+    pool: &SqlitePool,
+    embedder: &dyn Embedder,
+) -> anyhow::Result<bool> {
+    let wanted = IndexDescriptor {
+        model: embedder.id(),
+        dim: embedder.dim(),
+    };
+    let current = read_descriptor(pool).await?;
+    if current.as_ref() != Some(&wanted) {
+        return Ok(false);
+    }
+    table_exists(pool).await
+}
+
 fn embedding_to_json(vector: &[f32]) -> String {
     serde_json::to_string(vector).expect("floats always serialise")
 }
@@ -254,6 +275,29 @@ mod tests {
             0,
             "rebuild drops old vectors"
         );
+    }
+
+    #[tokio::test]
+    async fn index_matches_embedder_is_read_only_and_reflects_the_current_table() {
+        ensure_vec_extension_registered();
+        let pool = init_test_pool().await;
+        let embedder = HashEmbedder::new(8);
+
+        assert!(
+            !index_matches_embedder(&pool, &embedder).await.unwrap(),
+            "no table yet"
+        );
+
+        ensure_index_for_embedder(&pool, &embedder).await.unwrap();
+        assert!(index_matches_embedder(&pool, &embedder).await.unwrap());
+
+        let other = HashEmbedder::new(16);
+        assert!(
+            !index_matches_embedder(&pool, &other).await.unwrap(),
+            "different model/dim must not match"
+        );
+        // Checking must not have touched the table built for `embedder`.
+        assert!(index_matches_embedder(&pool, &embedder).await.unwrap());
     }
 
     #[tokio::test]
