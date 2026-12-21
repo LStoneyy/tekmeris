@@ -33,7 +33,7 @@ use crate::harness::verify::{self, ModelChecker, VerifyInput};
 use crate::literature::{self, normalize_doi, normalize_title, LitRecord};
 use crate::llm::probe::ModelCapabilities;
 use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role, StreamEvent};
-use crate::retrieval::reference_list::looks_like_reference_list;
+use crate::retrieval::reference_list::{looks_like_glossary, looks_like_reference_list};
 use crate::retrieval::search::{hybrid_search, SearchParams};
 use crate::sources::chunking::ChunkDraft;
 use crate::state::AppState;
@@ -1119,7 +1119,7 @@ pub async fn run(
             if !seen_chunks.insert(hit.chunk.id.clone()) {
                 continue;
             }
-            if looks_like_reference_list(&hit.chunk.text) {
+            if looks_like_reference_list(&hit.chunk.text) || looks_like_glossary(&hit.chunk.text) {
                 continue;
             }
             let count = per_source_count.entry(hit.source.id.clone()).or_insert(0);

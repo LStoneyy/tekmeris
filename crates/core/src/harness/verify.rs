@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::harness::citations::{extract_labels, CitationEntry};
+use crate::harness::json_repair::salvage_array_objects;
 use crate::harness::modes::Mode;
 use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role};
 use crate::retrieval::embed::Reranker;
@@ -372,6 +373,16 @@ const SYSTEM_PROMPT: &str = "Du prüfst, ob Textausschnitte Aussagen belegen. Be
 
 const EXCERPT_CAP: usize = 1200;
 const MAX_PROMPT_CHARS: usize = 6000 * 4;
+/// Upper bound on how many claims go into a single model-check request,
+/// on top of the character budget above. A reasoning model spends tokens
+/// thinking before it writes any JSON, so a request with too many claims
+/// risks running out of output tokens before the reply is complete.
+const MAX_CLAIMS_PER_BATCH: usize = 8;
+/// `max_tokens` for a model-check request: generous enough to leave room
+/// for a reasoning model's hidden thinking tokens as well as the JSON
+/// reply itself.
+const MAX_TOKENS_PER_CLAIM: u32 = 200;
+const MAX_TOKENS_BASE: u32 = 2000;
 
 fn capped(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
@@ -455,9 +466,23 @@ fn verdict_from_str(s: &str) -> Option<Verdict> {
     }
 }
 
+fn parse_result_object(item: &Value) -> Option<ParsedResult> {
+    let n = item.get("n")?.as_i64()?;
+    let verdict_str = item.get("verdict")?.as_str()?;
+    let verdict = verdict_from_str(verdict_str)?;
+    let reason = item
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .map(|s| s.chars().take(200).collect::<String>());
+    Some(ParsedResult { n, verdict, reason })
+}
+
 /// Tolerantly parses a model reply into a list of `(n, verdict, reason)`.
 /// Accepts a fenced or bare JSON object with a `results` array, or a bare
-/// JSON array of result objects directly.
+/// JSON array of result objects directly. When the reply is truncated
+/// (the model ran out of output tokens mid-stream), falls back to
+/// salvaging whatever complete result objects can still be found before
+/// the cut, instead of dropping the whole batch.
 fn parse_reply(reply: &str) -> Vec<ParsedResult> {
     let trimmed = reply.trim();
     let candidate = if let Some(start) = trimmed.find("```") {
@@ -479,7 +504,12 @@ fn parse_reply(reply: &str) -> Vec<ParsedResult> {
 
     let value: Value = match serde_json::from_str(candidate) {
         Ok(v) => v,
-        Err(_) => return Vec::new(),
+        Err(_) => {
+            return salvage_array_objects(candidate)
+                .iter()
+                .filter_map(parse_result_object)
+                .collect();
+        }
     };
 
     let results = if let Some(arr) = value.as_array() {
@@ -490,19 +520,7 @@ fn parse_reply(reply: &str) -> Vec<ParsedResult> {
         return Vec::new();
     };
 
-    results
-        .into_iter()
-        .filter_map(|item| {
-            let n = item.get("n")?.as_i64()?;
-            let verdict_str = item.get("verdict")?.as_str()?;
-            let verdict = verdict_from_str(verdict_str)?;
-            let reason = item
-                .get("reason")
-                .and_then(|v| v.as_str())
-                .map(|s| s.chars().take(200).collect::<String>());
-            Some(ParsedResult { n, verdict, reason })
-        })
-        .collect()
+    results.iter().filter_map(parse_result_object).collect()
 }
 
 /// Groups claims into batches that each stay under the prompt budget.
@@ -515,7 +533,9 @@ fn batch_claims(claims: &[Claim]) -> Vec<Vec<&Claim>> {
         for (label, text) in &claim.evidence {
             claim_chars += label.len() + capped(text, EXCERPT_CAP).len();
         }
-        if !current.is_empty() && current_chars + claim_chars > MAX_PROMPT_CHARS {
+        let exceeds_budget = !current.is_empty() && current_chars + claim_chars > MAX_PROMPT_CHARS;
+        let exceeds_count = current.len() >= MAX_CLAIMS_PER_BATCH;
+        if exceeds_budget || exceeds_count {
             batches.push(std::mem::take(&mut current));
             current_chars = 0;
         }
@@ -528,6 +548,106 @@ fn batch_claims(claims: &[Claim]) -> Vec<Vec<&Claim>> {
     batches
 }
 
+/// Sends one batch to the model, retrying once on an empty/unparseable
+/// reply or a transport error. Returns the parsed results, or an error
+/// describing the last failure once both attempts came up empty.
+async fn attempt_batch(
+    checker: &ModelChecker,
+    batch: &[&Claim],
+) -> Result<Vec<ParsedResult>, String> {
+    let prompt = build_user_prompt(batch);
+    let max_tokens = (batch.len() as u32) * MAX_TOKENS_PER_CLAIM + MAX_TOKENS_BASE;
+    let request = ChatRequest {
+        model: checker.model.clone(),
+        messages: vec![
+            ChatMessage::new(Role::System, SYSTEM_PROMPT),
+            ChatMessage::new(Role::User, prompt),
+        ],
+        tools: None,
+        response_format: if checker.json_schema {
+            Some(response_json_schema())
+        } else {
+            None
+        },
+        temperature: Some(0.0),
+        max_tokens: Some(max_tokens),
+    };
+
+    let mut last_error: Option<String> = None;
+    for _attempt in 0..2 {
+        match checker.provider.chat(request.clone()).await {
+            Ok(response) => {
+                let parsed = parse_reply(&response.content);
+                if !parsed.is_empty() {
+                    return Ok(parsed);
+                }
+                last_error = Some("unparseable reply".to_string());
+            }
+            Err(err) => {
+                last_error = Some(err.to_string());
+            }
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "unparseable reply".to_string()))
+}
+
+/// Maps each parsed result back to its claim via the 1-based position it
+/// was given in the prompt, and records the verdict for that claim.
+fn insert_parsed(
+    batch: &[&Claim],
+    parsed: Vec<ParsedResult>,
+    settled: &mut HashMap<usize, (Verdict, Option<String>)>,
+) {
+    for result in parsed {
+        if result.n < 1 {
+            continue;
+        }
+        let local_idx = (result.n - 1) as usize;
+        if let Some(claim) = batch.get(local_idx) {
+            settled.insert(claim.check_idx, (result.verdict, result.reason));
+        }
+    }
+}
+
+/// Settles one batch of claims against the model, splitting it in half
+/// and trying each half once more if the whole batch came back empty.
+/// Claims whose half also fails stay unsettled (and so end up
+/// `Unchecked`, or get a last chance from the reranker); this never
+/// panics on a provider error.
+async fn settle_batch(
+    checker: &ModelChecker,
+    batch: &[&Claim],
+    settled: &mut HashMap<usize, (Verdict, Option<String>)>,
+) {
+    match attempt_batch(checker, batch).await {
+        Ok(parsed) => insert_parsed(batch, parsed, settled),
+        Err(err) => {
+            if batch.len() > 1 {
+                let mid = batch.len() / 2;
+                let (left, right) = batch.split_at(mid);
+                for half in [left, right] {
+                    match attempt_batch(checker, half).await {
+                        Ok(parsed) => insert_parsed(half, parsed, settled),
+                        Err(half_err) => {
+                            tracing::warn!(
+                                batch_size = half.len(),
+                                error = %half_err,
+                                "model check batch failed, claims left unchecked"
+                            );
+                        }
+                    }
+                }
+            } else {
+                tracing::warn!(
+                    batch_size = batch.len(),
+                    error = %err,
+                    "model check batch failed, claim left unchecked"
+                );
+            }
+        }
+    }
+}
+
 /// Runs the model check for every claim, returning `true` if at least
 /// one claim was settled this way.
 async fn run_model_checks(
@@ -536,46 +656,7 @@ async fn run_model_checks(
 ) -> HashMap<usize, (Verdict, Option<String>)> {
     let mut settled: HashMap<usize, (Verdict, Option<String>)> = HashMap::new();
     for batch in batch_claims(claims) {
-        let prompt = build_user_prompt(&batch);
-        let max_tokens = (batch.len() as u32) * 120 + 100;
-        let request = ChatRequest {
-            model: checker.model.clone(),
-            messages: vec![
-                ChatMessage::new(Role::System, SYSTEM_PROMPT),
-                ChatMessage::new(Role::User, prompt),
-            ],
-            tools: None,
-            response_format: if checker.json_schema {
-                Some(response_json_schema())
-            } else {
-                None
-            },
-            temperature: Some(0.0),
-            max_tokens: Some(max_tokens),
-        };
-
-        let mut parsed = Vec::new();
-        for _attempt in 0..2 {
-            match checker.provider.chat(request.clone()).await {
-                Ok(response) => {
-                    parsed = parse_reply(&response.content);
-                    if !parsed.is_empty() {
-                        break;
-                    }
-                }
-                Err(_) => continue,
-            }
-        }
-
-        for result in parsed {
-            if result.n < 1 {
-                continue;
-            }
-            let local_idx = (result.n - 1) as usize;
-            if let Some(claim) = batch.get(local_idx) {
-                settled.insert(claim.check_idx, (result.verdict, result.reason));
-            }
-        }
+        settle_batch(checker, &batch, &mut settled).await;
     }
     settled
 }
@@ -744,7 +825,7 @@ pub async fn verify_answer(input: VerifyInput<'_>) -> VerificationReport {
 mod tests {
     use super::*;
     use crate::llm::mock::MockProvider;
-    use crate::llm::ChatResponse;
+    use crate::llm::{ChatResponse, LlmError};
     use async_trait::async_trait;
 
     fn assert_spans_match(text: &str, spans: &[SentenceSpan]) {
@@ -1045,6 +1126,135 @@ mod tests {
         assert!(sigmoid(5.0) >= 0.6);
         assert!(sigmoid(0.0) >= 0.2 && sigmoid(0.0) < 0.6);
         assert!(sigmoid(-5.0) < 0.2);
+    }
+
+    // --- model-check batching, splitting and salvage ------------------
+
+    fn claim_with(check_idx: usize) -> Claim {
+        Claim {
+            check_idx,
+            text: format!("Satz {check_idx} [S1]."),
+            evidence: vec![("S1".to_string(), "Ausschnitt.".to_string())],
+        }
+    }
+
+    #[tokio::test]
+    async fn twenty_claims_are_sent_in_requests_of_at_most_eight() {
+        let provider = Arc::new(MockProvider::new());
+        let claims: Vec<Claim> = (0..20).map(claim_with).collect();
+        let checker = ModelChecker {
+            provider: provider.clone() as Arc<dyn LlmProvider>,
+            model: "checker".into(),
+            json_schema: false,
+        };
+
+        // No responses are scripted, so every attempt gets the mock's
+        // default (empty) reply; the point of this test is request
+        // shape, not settlement.
+        let _settled = run_model_checks(&checker, &claims).await;
+
+        let requests = provider.received_chat_requests();
+        assert!(
+            requests.len() >= 3,
+            "expected at least 3 requests for 20 claims, got {}",
+            requests.len()
+        );
+        for request in &requests {
+            let user_msg = request
+                .messages
+                .iter()
+                .find(|m| m.role == Role::User)
+                .expect("a user message");
+            let claim_count = user_msg.content.matches("Aussage:").count();
+            assert!(
+                claim_count <= MAX_CLAIMS_PER_BATCH,
+                "a request carried {claim_count} claims"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_batch_that_fails_twice_is_split_and_settled_by_halves() {
+        let provider = Arc::new(MockProvider::new());
+        // The full batch of 4 fails both attempts...
+        provider.push_response(ChatResponse {
+            content: "".into(),
+            ..Default::default()
+        });
+        provider.push_response(ChatResponse {
+            content: "nicht einmal json".into(),
+            ..Default::default()
+        });
+        // ...then each half of 2 succeeds.
+        provider.push_response(ChatResponse {
+            content:
+                "{\"results\":[{\"n\":1,\"verdict\":\"supported\"},{\"n\":2,\"verdict\":\"weak\"}]}"
+                    .into(),
+            ..Default::default()
+        });
+        provider.push_response(ChatResponse {
+            content:
+                "{\"results\":[{\"n\":1,\"verdict\":\"unsupported\"},{\"n\":2,\"verdict\":\"supported\"}]}"
+                    .into(),
+            ..Default::default()
+        });
+
+        let claims: Vec<Claim> = (0..4).map(claim_with).collect();
+        let checker = ModelChecker {
+            provider: provider.clone() as Arc<dyn LlmProvider>,
+            model: "checker".into(),
+            json_schema: false,
+        };
+        let settled = run_model_checks(&checker, &claims).await;
+
+        assert_eq!(settled.len(), 4);
+        assert_eq!(settled.get(&0).unwrap().0, Verdict::Supported);
+        assert_eq!(settled.get(&1).unwrap().0, Verdict::Weak);
+        assert_eq!(settled.get(&2).unwrap().0, Verdict::Unsupported);
+        assert_eq!(settled.get(&3).unwrap().0, Verdict::Supported);
+        assert_eq!(provider.received_chat_requests().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn truncated_json_salvages_the_complete_results_before_the_cut() {
+        let provider = Arc::new(MockProvider::new());
+        provider.push_response(ChatResponse {
+            content: "{\"results\":[{\"n\":1,\"verdict\":\"supported\"},{\"n\":2,\"verdict\":\"weak\"},{\"n\":3,\"verd".into(),
+            ..Default::default()
+        });
+
+        let claims: Vec<Claim> = (0..3).map(claim_with).collect();
+        let checker = ModelChecker {
+            provider: provider.clone() as Arc<dyn LlmProvider>,
+            model: "checker".into(),
+            json_schema: false,
+        };
+        let settled = run_model_checks(&checker, &claims).await;
+
+        assert_eq!(settled.get(&0).unwrap().0, Verdict::Supported);
+        assert_eq!(settled.get(&1).unwrap().0, Verdict::Weak);
+        assert!(!settled.contains_key(&2));
+        // Both claims were recovered from a single reply: no retry or
+        // split was needed.
+        assert_eq!(provider.received_chat_requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn provider_errors_on_every_attempt_leave_claims_unchecked_without_panicking() {
+        let provider = Arc::new(MockProvider::new());
+        for _ in 0..8 {
+            provider.push_response_error(LlmError::Timeout);
+        }
+
+        let claims: Vec<Claim> = (0..4).map(claim_with).collect();
+        let checker = ModelChecker {
+            provider: provider.clone() as Arc<dyn LlmProvider>,
+            model: "checker".into(),
+            json_schema: false,
+        };
+        let settled = run_model_checks(&checker, &claims).await;
+
+        assert!(settled.is_empty());
     }
 
     // --- verify_answer end to end -------------------------------------
