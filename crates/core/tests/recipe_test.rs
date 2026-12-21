@@ -524,6 +524,199 @@ async fn no_candidates_at_all_ends_in_a_normal_answer_not_an_error() {
 }
 
 #[tokio::test]
+async fn a_transport_error_in_the_plan_step_aborts_with_model_unreachable() {
+    let app = build(None).await;
+    let (project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+
+    let openalex = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/works"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": [] })))
+        .mount(&openalex)
+        .await;
+    let crossref = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/works"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty_crossref_body()))
+        .mount(&crossref)
+        .await;
+    let semantic_scholar = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/graph/v1/paper/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+        .mount(&semantic_scholar)
+        .await;
+
+    let router = with_recipe_overrides(
+        &app,
+        LiteratureBaseUrls {
+            openalex: openalex.uri(),
+            crossref: crossref.uri(),
+            semantic_scholar: semantic_scholar.uri(),
+            unpaywall: "http://127.0.0.1:1".to_string(),
+        },
+    );
+
+    // The very first model call (the `plan_queries` step) fails at the
+    // transport level, not with a bad JSON reply.
+    app.mock
+        .push_response_error(tekmeris_core::llm::LlmError::Timeout);
+
+    let resp = router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/recipes/literature_review"),
+            json!({ "topic": "irgendein Thema", "use_zotero": false }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let text = body_text(resp).await;
+    let events = parse_sse(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names.last(), Some(&"error"));
+    assert!(!names.contains(&"done"));
+
+    let (_, error_payload) = events.last().unwrap();
+    let message = error_payload["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Das Modell ist nicht erreichbar."),
+        "message was: {message}"
+    );
+
+    let plan_step = events
+        .iter()
+        .find(|(n, p)| n == "recipe_step" && p["index"] == 0 && p["status"] == "failed")
+        .expect("plan_queries step must be reported as failed");
+    let _ = plan_step;
+
+    // Nothing was imported: the recipe aborted before the `search`/
+    // `select`/`import` steps ever ran.
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/projects/{project_id}/sources")))
+        .await
+        .unwrap();
+    let sources = body_json(resp).await;
+    assert_eq!(sources.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn an_off_topic_hit_is_not_imported_even_when_the_model_selection_is_invalid() {
+    let app = build(None).await;
+    let (project_id, _model_id, chat_id) = setup_project_with_model(&app).await;
+    settings::set(&app.state.pool, "verification.enabled", &json!(false))
+        .await
+        .unwrap();
+
+    let openalex = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/works"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [
+                {
+                    "title": "Wärmeinsel-Effekt in Lindenau",
+                    "doi": "https://doi.org/10.1/on-topic",
+                    "publication_year": 2021,
+                    "type": "report",
+                    "authorships": [{"author": {"display_name": "Jane Doe"}}],
+                    "abstract_inverted_index": { "Wärmeinsel": [0], "Lindenau": [1] }
+                },
+                {
+                    "title": "Softwaretests in der Industrie",
+                    "doi": "https://doi.org/10.1/off-topic",
+                    "publication_year": 2021,
+                    "type": "report",
+                    "authorships": [{"author": {"display_name": "John Roe"}}],
+                    "abstract_inverted_index": { "Softwaretests": [0], "Industrie": [1] }
+                }
+            ]
+        })))
+        .mount(&openalex)
+        .await;
+    let crossref = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/works"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(empty_crossref_body()))
+        .mount(&crossref)
+        .await;
+    let semantic_scholar = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/graph/v1/paper/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+        .mount(&semantic_scholar)
+        .await;
+
+    let router = with_recipe_overrides(
+        &app,
+        LiteratureBaseUrls {
+            openalex: openalex.uri(),
+            crossref: crossref.uri(),
+            semantic_scholar: semantic_scholar.uri(),
+            unpaywall: "http://127.0.0.1:1".to_string(),
+        },
+    );
+
+    app.mock.push_response(ChatResponse {
+        content: r#"{"queries": ["Wärmeinsel Lindenau"]}"#.to_string(),
+        ..Default::default()
+    });
+    // The select step's reply is invalid JSON, so the recipe falls back
+    // to "take the top of the (already filtered) list" - which must
+    // only ever contain the on-topic candidate by this point.
+    app.mock.push_response(ChatResponse {
+        content: "das ist kein JSON".to_string(),
+        ..Default::default()
+    });
+    app.mock.push_stream(vec![
+        Ok(StreamEvent::ContentDelta("Kein Zitat hier.".to_string())),
+        Ok(StreamEvent::Done {
+            finish_reason: Some("stop".into()),
+            usage: None,
+        }),
+    ]);
+
+    let resp = router
+        .clone()
+        .oneshot(json_request(
+            "POST",
+            &format!("/api/chats/{chat_id}/recipes/literature_review"),
+            json!({ "topic": "Wärmeinsel-Effekt in Lindenau", "use_zotero": false }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let text = body_text(resp).await;
+    let events = parse_sse(&text);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names.last(), Some(&"done"));
+
+    let search_detail = events
+        .iter()
+        .find(|(n, p)| n == "recipe_step" && p["index"] == 1 && p["status"] == "done")
+        .map(|(_, p)| p["detail"].as_str().unwrap_or("").to_string())
+        .unwrap_or_default();
+    assert!(
+        search_detail.contains("1 themenfremde"),
+        "search step detail was: {search_detail}"
+    );
+
+    let resp = app
+        .router
+        .clone()
+        .oneshot(get_request(&format!("/api/projects/{project_id}/sources")))
+        .await
+        .unwrap();
+    let sources = body_json(resp).await;
+    let sources = sources.as_array().unwrap();
+    assert_eq!(sources.len(), 1, "only the on-topic candidate: {sources:?}");
+    assert_eq!(sources[0]["title"], "Wärmeinsel-Effekt in Lindenau");
+}
+
+#[tokio::test]
 async fn a_stream_error_in_the_write_step_ends_the_run_with_an_error_event() {
     let app = build(None).await;
     let (_project_id, _model_id, chat_id) = setup_project_with_model(&app).await;

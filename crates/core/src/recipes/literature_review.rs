@@ -69,6 +69,13 @@ const MAX_PASSAGES_PER_SOURCE: usize = 3;
 const MAX_PASSAGES_TOTAL: usize = 14;
 const DEFAULT_MAX_SOURCES: usize = 6;
 
+/// How long the `retrieve` step may spend collecting passages before it
+/// gives up and continues with whatever it already found (e.g. because a
+/// source is still being indexed). Exposed on [`LiteratureReviewDeps`]
+/// instead of hard-coded so tests can shorten it, the same seam
+/// `SearchParams::embed_timeout` uses for the embedder's own timeout.
+pub const DEFAULT_RETRIEVE_DEADLINE: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct LiteratureReviewRequest {
     pub topic: String,
@@ -88,6 +95,8 @@ pub struct LiteratureReviewDeps {
     pub fast: Option<FastModel>,
     pub project: ProjectRecord,
     pub seeded_citations: Vec<CitationEntry>,
+    /// Deadline for the `retrieve` step; see [`DEFAULT_RETRIEVE_DEADLINE`].
+    pub retrieve_deadline: Duration,
 }
 
 async fn emit(
@@ -290,6 +299,63 @@ async fn gather_candidates(
     }
     candidates.truncate(MAX_CANDIDATES);
     (candidates, failed)
+}
+
+/// Small German/English stopword list, just enough so "shares a word
+/// with the topic" doesn't trigger on function words like "und"/"the".
+/// Combined with the four-character floor below, this is intentionally
+/// crude lexical overlap, not real relevance scoring.
+const STOPWORDS: &[&str] = &[
+    // German
+    "aber", "auch", "dass", "dich", "dein", "deine", "diese", "dieser", "dieses", "doch", "durch",
+    "eine", "einem", "einen", "einer", "eines", "euch", "euer", "hatte", "haben", "hier", "ihre",
+    "ihrer", "ihnen", "immer", "jedoch", "kann", "können", "mehr", "nicht", "oder", "schon",
+    "sehr", "sich", "sind", "sollte", "unter", "viele", "waren", "weil", "welche", "welcher",
+    "welches", "werden", "wird", "wurde", "wurden", "zwischen", "über", "ohne",
+    // English
+    "about", "after", "again", "also", "been", "being", "between", "could", "does", "doing", "from",
+    "have", "into", "more", "only", "other", "over", "same", "some", "such", "than", "that",
+    "their", "them", "then", "there", "these", "they", "this", "those", "through", "under",
+    "until", "very", "were", "what", "when", "where", "which", "while", "with", "would", "your",
+];
+
+/// Lower-cases, splits on anything that isn't a letter or digit, and
+/// drops anything under four characters or in [`STOPWORDS`]. What's left
+/// is treated as "meaningful" for the relevance filter below.
+fn meaningful_words(text: &str) -> HashSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 4 && !STOPWORDS.contains(w))
+        .map(|w| w.to_string())
+        .collect()
+}
+
+/// Drops candidates whose title and abstract share no meaningful word
+/// with the topic or any planned query. A literature provider sometimes
+/// returns hits that only coincidentally matched a query term; without
+/// this, an off-topic hit could still end up imported through the
+/// `select_candidates` fallback (take the top N) if the model's own
+/// selection comes back invalid. Deliberately never refills past
+/// `reference_words` to pad the result back up - a short, on-topic list
+/// is better than a longer one with noise added back in.
+fn filter_relevant(
+    candidates: Vec<Candidate>,
+    reference_words: &HashSet<String>,
+) -> Vec<Candidate> {
+    if reference_words.is_empty() {
+        return candidates;
+    }
+    candidates
+        .into_iter()
+        .filter(|c| {
+            let mut text = c.record.title.clone();
+            if let Some(abstract_text) = &c.record.abstract_text {
+                text.push(' ');
+                text.push_str(abstract_text);
+            }
+            !meaningful_words(&text).is_disjoint(reference_words)
+        })
+        .collect()
 }
 
 // --- step 3: select --------------------------------------------------------
@@ -670,6 +736,7 @@ pub async fn run(
         fast,
         project,
         seeded_citations,
+        retrieve_deadline,
     } = deps;
 
     let topic = request.topic.trim().to_string();
@@ -726,13 +793,25 @@ pub async fn run(
 
     // Step 2: search
     emit(&events, 1, "running", Some(STEP_LABELS[1].to_string())).await;
-    let (candidates, failed_providers) =
+    let (gathered, failed_providers) =
         gather_candidates(&state, &queries, use_literature, zotero_client.as_deref()).await;
+    let gathered_count = gathered.len();
+    let mut reference_words = meaningful_words(&topic);
+    for q in &queries {
+        reference_words.extend(meaningful_words(q));
+    }
+    let candidates = filter_relevant(gathered, &reference_words);
+    let dropped = gathered_count - candidates.len();
+    let dropped_note = if dropped > 0 {
+        format!(", {dropped} themenfremde Treffer aussortiert")
+    } else {
+        String::new()
+    };
     let search_detail = if failed_providers.is_empty() {
-        format!("{} Kandidaten gefunden", candidates.len())
+        format!("{} Kandidaten gefunden{dropped_note}", candidates.len())
     } else {
         format!(
-            "{} Kandidaten gefunden, nicht erreichbar: {}",
+            "{} Kandidaten gefunden{dropped_note}, nicht erreichbar: {}",
             candidates.len(),
             failed_providers.join("; ")
         )
@@ -843,10 +922,16 @@ pub async fn run(
     let mut per_source_count: HashMap<String, usize> = HashMap::new();
     let mut seen_chunks: HashSet<String> = HashSet::new();
     let mut collected: Vec<(CitationEntry, String)> = Vec::new();
+    let retrieve_deadline_at = tokio::time::Instant::now() + retrieve_deadline;
+    let mut retrieve_timed_out = false;
 
     'retrieve: for q in &search_queries {
         if cancel.is_cancelled() {
             return cancelled_outcome(&citations.into_inner());
+        }
+        if tokio::time::Instant::now() >= retrieve_deadline_at {
+            retrieve_timed_out = true;
+            break 'retrieve;
         }
         let mut params = SearchParams::new(project.id.clone(), q.clone());
         params.limit = 8;
@@ -895,9 +980,14 @@ pub async fn run(
         4,
         "done",
         Some(format!(
-            "{} Textstellen aus {} Quellen",
+            "{} Textstellen aus {} Quellen{}",
             collected.len(),
-            per_source_count.len()
+            per_source_count.len(),
+            if retrieve_timed_out {
+                ", Zeitlimit erreicht, mit bisherigem Ergebnis fortgesetzt"
+            } else {
+                ""
+            }
         )),
     )
     .await;
@@ -966,9 +1056,13 @@ pub async fn run(
 
     // A failed write step must never surface as a quiet, empty success:
     // end the whole run the same way a normal turn's provider failure
-    // does, so the route sends an `error` event instead of `done`.
+    // does, so the route sends an `error` event instead of `done`. Same
+    // "model unreachable" wording as the earlier steps' `decide` calls -
+    // there's no JSON to fall back on here either way, so any failure of
+    // `chat_stream` is effectively the model being unreachable.
     if let Some(message) = write_failed {
-        emit(&events, 5, "failed", Some(message.clone())).await;
+        let full_message = format!("{MODEL_UNREACHABLE} {message}");
+        emit(&events, 5, "failed", Some(full_message.clone())).await;
         emit_skipped(&events, 6).await;
         let registry = citations.into_inner();
         return TurnOutcome {
@@ -978,7 +1072,7 @@ pub async fn run(
             citations: registry.entries(),
             used_labels: Vec::new(),
             unknown_labels: Vec::new(),
-            status: TurnStatus::Failed(message),
+            status: TurnStatus::Failed(full_message),
             verification: None,
         };
     }
@@ -1193,6 +1287,82 @@ mod tests {
         let text = "Es zeigt sich: „Die Stadt wird im Sommer deutlich wärmer“ [S1].";
         let (_, unverified) = verify_quotes(text, &entries, &chunks);
         assert_eq!(unverified, 0);
+    }
+
+    fn candidate(title: &str, abstract_text: Option<&str>) -> Candidate {
+        Candidate {
+            record: LitRecord {
+                title: title.to_string(),
+                abstract_text: abstract_text.map(|s| s.to_string()),
+                ..Default::default()
+            },
+            zotero_key: None,
+            has_pdf: false,
+        }
+    }
+
+    #[test]
+    fn meaningful_words_drops_short_words_and_stopwords() {
+        let words = meaningful_words("Die Wärmeinsel und das Klima in der Stadt");
+        assert!(words.contains("wärmeinsel"));
+        assert!(words.contains("klima"));
+        assert!(words.contains("stadt"));
+        assert!(!words.contains("die"));
+        assert!(!words.contains("und"));
+        assert!(!words.contains("das"));
+        assert!(!words.contains("der"));
+    }
+
+    #[test]
+    fn meaningful_words_is_case_insensitive() {
+        assert_eq!(meaningful_words("Klima"), meaningful_words("klima"));
+    }
+
+    #[test]
+    fn filter_relevant_drops_candidates_sharing_no_meaningful_word() {
+        let reference: HashSet<String> = ["wärmeinsel".to_string(), "lindenau".to_string()]
+            .into_iter()
+            .collect();
+        let candidates = vec![
+            candidate("Städtische Wärmeinsel in Lindenau", None),
+            candidate(
+                "Softwaretests in der Industrie",
+                Some("Ein Thema ohne Bezug."),
+            ),
+        ];
+        let kept = filter_relevant(candidates, &reference);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].record.title, "Städtische Wärmeinsel in Lindenau");
+    }
+
+    #[test]
+    fn filter_relevant_matches_on_the_abstract_too() {
+        let reference: HashSet<String> = ["gründach".to_string()].into_iter().collect();
+        let candidates = vec![candidate(
+            "Ein allgemeiner Titel",
+            Some("Diese Studie untersucht Gründach-Systeme."),
+        )];
+        let kept = filter_relevant(candidates, &reference);
+        assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn filter_relevant_never_refills_past_the_filtered_set() {
+        let reference: HashSet<String> = ["wärmeinsel".to_string()].into_iter().collect();
+        let candidates = vec![
+            candidate("Wärmeinsel-Effekt in Städten", None),
+            candidate("Irgendein anderes Thema", None),
+            candidate("Noch ein anderes Thema", None),
+        ];
+        let kept = filter_relevant(candidates, &reference);
+        assert_eq!(kept.len(), 1, "must not pad back up with off-topic hits");
+    }
+
+    #[test]
+    fn filter_relevant_keeps_everything_when_there_are_no_reference_words() {
+        let candidates = vec![candidate("Irgendein Titel", None)];
+        let kept = filter_relevant(candidates, &HashSet::new());
+        assert_eq!(kept.len(), 1);
     }
 
     #[test]

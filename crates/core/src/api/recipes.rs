@@ -193,6 +193,7 @@ pub async fn literature_review(
             fast,
             project: project_for_run,
             seeded_citations,
+            retrieve_deadline: literature_review::DEFAULT_RETRIEVE_DEADLINE,
         };
 
         let run_result = std::panic::AssertUnwindSafe(literature_review::run(
