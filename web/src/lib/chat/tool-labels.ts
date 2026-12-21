@@ -1,7 +1,15 @@
 const TOOL_LABELS: Record<string, string> = {
 	search_sources: 'Projektquellen durchsucht',
 	web_search: 'Websuche',
-	web_fetch: 'Webseite gelesen'
+	web_fetch: 'Webseite gelesen',
+	list_documents: 'Dokumente aufgelistet',
+	read_document: 'Dokument gelesen',
+	create_document: 'Dokument angelegt',
+	update_document: 'Dokument aktualisiert',
+	replace_in_document: 'Textstelle im Dokument ersetzt',
+	edit_slide: 'Folie bearbeitet',
+	add_slide: 'Folie hinzugefügt',
+	remove_slide: 'Folie entfernt'
 };
 
 export function toolRunLabel(tool: string): string {

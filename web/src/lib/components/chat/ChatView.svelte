@@ -19,10 +19,12 @@
 	let {
 		workspace,
 		oncite = () => {},
+		onopenasset = () => {},
 		onrecipeimported = () => {}
 	}: {
 		workspace: WorkspaceStore;
 		oncite?: (payload: CitePayload) => void;
+		onopenasset?: (assetId: string) => void;
 		onrecipeimported?: () => void;
 	} = $props();
 
@@ -178,7 +180,9 @@
 						citations={messageCitations(message)}
 						used={message.citations?.used ?? []}
 						verification={messageVerification(message)}
+						assets={message.assets}
 						{oncite}
+						{onopenasset}
 					/>
 				{/each}
 				{#if workspace.chat.pending}
@@ -219,7 +223,9 @@
 						citations={workspace.chat.pending.citations}
 						used={workspace.chat.pending.used}
 						verification={workspace.chat.pending.verification}
+						assets={workspace.chat.pending.assets}
 						{oncite}
+						{onopenasset}
 					/>
 					{#if workspace.chat.pending.recipeSteps.length === 0}
 						<p class="text-xs text-muted-foreground" data-testid="chat-phase">

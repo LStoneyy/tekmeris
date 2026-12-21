@@ -11,6 +11,17 @@ describe('toolRunLabel', () => {
 	it('falls back to the raw tool name when unknown', () => {
 		expect(toolRunLabel('mystery_tool')).toBe('mystery_tool');
 	});
+
+	it('translates every document tool name to German', () => {
+		expect(toolRunLabel('list_documents')).toBe('Dokumente aufgelistet');
+		expect(toolRunLabel('read_document')).toBe('Dokument gelesen');
+		expect(toolRunLabel('create_document')).toBe('Dokument angelegt');
+		expect(toolRunLabel('update_document')).toBe('Dokument aktualisiert');
+		expect(toolRunLabel('replace_in_document')).toBe('Textstelle im Dokument ersetzt');
+		expect(toolRunLabel('edit_slide')).toBe('Folie bearbeitet');
+		expect(toolRunLabel('add_slide')).toBe('Folie hinzugefügt');
+		expect(toolRunLabel('remove_slide')).toBe('Folie entfernt');
+	});
 });
 
 describe('formatToolDuration', () => {

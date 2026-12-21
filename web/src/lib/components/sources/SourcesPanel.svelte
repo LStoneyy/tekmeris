@@ -16,11 +16,23 @@
 	import PassageViewer from './PassageViewer.svelte';
 	import LiteratureDialog from '#lib/components/literature/LiteratureDialog.svelte';
 	import LearningDialog from '#lib/components/learning/LearningDialog.svelte';
+	import DocumentsDialog from '#lib/components/docs/DocumentsDialog.svelte';
 
-	let { store, projectId }: { store: SourcesStore; projectId: string | null } = $props();
+	let {
+		store,
+		projectId,
+		documentsRefreshToken = 0,
+		onopendocument = () => {}
+	}: {
+		store: SourcesStore;
+		projectId: string | null;
+		documentsRefreshToken?: number;
+		onopendocument?: (assetId: string, initialTab?: 'preview' | 'source') => void;
+	} = $props();
 
 	let literatureOpen = $state(false);
 	let learningOpen = $state(false);
+	let documentsOpen = $state(false);
 
 	let fileInput: HTMLInputElement | undefined = $state();
 	let dragOver = $state(false);
@@ -164,6 +176,13 @@
 					data-testid="open-learning"
 				>
 					Lernen
+				</Button>
+				<Button
+					variant="secondary"
+					onclick={() => (documentsOpen = true)}
+					data-testid="open-documents"
+				>
+					Dokumente
 				</Button>
 			</div>
 		{/if}
@@ -328,4 +347,10 @@
 		onimported={() => void store.refresh()}
 	/>
 	<LearningDialog bind:open={learningOpen} {projectId} sources={store.sources} />
+	<DocumentsDialog
+		bind:open={documentsOpen}
+		{projectId}
+		refreshToken={documentsRefreshToken}
+		onopen={onopendocument}
+	/>
 {/if}

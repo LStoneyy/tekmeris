@@ -2,8 +2,14 @@
 	import { renderAnswerHtml } from '#lib/chat/markdown.ts';
 	import { citationTooltip, verdictSummary } from '#lib/chat/citations.ts';
 	import type { ToolRunView } from '#lib/chat/chat-state.ts';
-	import type { CitationEntry, MessageRole, VerificationReport } from '#lib/api/types.ts';
+	import type {
+		CitationEntry,
+		MessageAsset,
+		MessageRole,
+		VerificationReport
+	} from '#lib/api/types.ts';
 	import ToolCard from './ToolCard.svelte';
+	import AssetCard from './AssetCard.svelte';
 
 	type CitePayload = { chunkId: string; label: string; quote: string | null };
 
@@ -16,7 +22,9 @@
 		citations = [],
 		used = [],
 		verification = null,
-		oncite = () => {}
+		assets = [],
+		oncite = () => {},
+		onopenasset = () => {}
 	}: {
 		role: MessageRole;
 		content: string;
@@ -26,7 +34,9 @@
 		citations?: CitationEntry[];
 		used?: string[];
 		verification?: VerificationReport | null;
+		assets?: MessageAsset[];
 		oncite?: (payload: CitePayload) => void;
+		onopenasset?: (assetId: string) => void;
 	} = $props();
 
 	const isUser = $derived(role === 'user');
@@ -142,6 +152,14 @@
 			{/if}
 		{:else if !streaming}
 			<p class="text-sm text-muted-foreground">—</p>
+		{/if}
+
+		{#if assets.length > 0}
+			<div class="mt-2 space-y-2">
+				{#each assets as asset (`${asset.asset_id}:${asset.version}`)}
+					<AssetCard {asset} onopen={onopenasset} />
+				{/each}
+			</div>
 		{/if}
 	</div>
 {/if}

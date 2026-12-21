@@ -11,11 +11,23 @@
 	import ChatView from '#lib/components/chat/ChatView.svelte';
 	import SourcesPanel from '#lib/components/sources/SourcesPanel.svelte';
 	import BibliographyPanel from '#lib/components/literature/BibliographyPanel.svelte';
+	import DocumentDialog from '#lib/components/docs/DocumentDialog.svelte';
 
 	const workspace = new WorkspaceStore();
 	const sourcesStore = new SourcesStore();
 	let initialized = $state(false);
 	let loadedSourcesForProject: string | null = null;
+
+	let documentDialogOpen = $state(false);
+	let documentDialogAssetId: string | null = $state(null);
+	let documentDialogInitialTab: 'preview' | 'source' = $state('preview');
+	let documentsRefreshToken = $state(0);
+
+	function openDocument(assetId: string, initialTab: 'preview' | 'source' = 'preview'): void {
+		documentDialogAssetId = assetId;
+		documentDialogInitialTab = initialTab;
+		documentDialogOpen = true;
+	}
 
 	onDestroy(() => sourcesStore.dispose());
 
@@ -101,10 +113,16 @@
 		{workspace}
 		oncite={(payload: { chunkId: string; label: string; quote: string | null }) =>
 			sourcesStore.openChunk(payload.chunkId, payload)}
+		onopenasset={(assetId: string) => openDocument(assetId)}
 		onrecipeimported={() => void sourcesStore.refresh()}
 	/>
 	{#snippet sources()}
-		<SourcesPanel store={sourcesStore} projectId={workspace.projectId} />
+		<SourcesPanel
+			store={sourcesStore}
+			projectId={workspace.projectId}
+			{documentsRefreshToken}
+			onopendocument={openDocument}
+		/>
 	{/snippet}
 	{#snippet literature()}
 		<BibliographyPanel
@@ -115,3 +133,10 @@
 		/>
 	{/snippet}
 </AppShell>
+
+<DocumentDialog
+	bind:open={documentDialogOpen}
+	assetId={documentDialogAssetId}
+	initialTab={documentDialogInitialTab}
+	onchanged={() => (documentsRefreshToken += 1)}
+/>

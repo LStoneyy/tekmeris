@@ -2,6 +2,7 @@ import type {
 	ChatStreamEvent,
 	CitationEntry,
 	Message,
+	MessageAsset,
 	MessageToolCall,
 	VerificationReport
 } from '../api/types';
@@ -20,6 +21,7 @@ export type ToolRunView = {
 };
 
 export type RecipeStepView = {
+	recipe: string;
 	step: string;
 	index: number;
 	total: number;
@@ -38,6 +40,7 @@ export type PendingMessage = {
 	verification: VerificationReport | null;
 	phase: ChatPhase;
 	recipeSteps: RecipeStepView[];
+	assets: MessageAsset[];
 };
 
 export type ChatStatus = 'idle' | 'streaming' | 'error';
@@ -64,7 +67,8 @@ function createPendingMessage(id: string): PendingMessage {
 		unknown: [],
 		verification: null,
 		phase: 'thinking',
-		recipeSteps: []
+		recipeSteps: [],
+		assets: []
 	};
 }
 
@@ -116,7 +120,8 @@ function finalizePending(state: ChatState): Message | null {
 		tool_calls: toMessageToolCalls(state.pending.toolRuns),
 		citations: toMessageCitations(state.pending),
 		model_id: null,
-		created_at: new Date().toISOString()
+		created_at: new Date().toISOString(),
+		assets: state.pending.assets
 	};
 }
 
@@ -125,6 +130,7 @@ function upsertRecipeStep(
 	event: Extract<ChatStreamEvent, { type: 'recipe_step' }>
 ): RecipeStepView[] {
 	const next: RecipeStepView = {
+		recipe: event.recipe,
 		step: event.step,
 		index: event.index,
 		total: event.total,
@@ -138,6 +144,18 @@ function upsertRecipeStep(
 		return updated;
 	}
 	return [...steps, next].sort((a, b) => a.index - b.index);
+}
+
+function upsertAsset(assets: MessageAsset[], event: MessageAsset): MessageAsset[] {
+	const existingIndex = assets.findIndex(
+		(a) => a.asset_id === event.asset_id && a.version === event.version
+	);
+	if (existingIndex !== -1) {
+		const updated = [...assets];
+		updated[existingIndex] = event;
+		return updated;
+	}
+	return [...assets, event];
 }
 
 export function applyEvent(state: ChatState, event: ChatStreamEvent): ChatState {
@@ -271,6 +289,24 @@ export function applyEvent(state: ChatState, event: ChatStreamEvent): ChatState 
 					...state.pending,
 					phase: 'recipe',
 					recipeSteps: upsertRecipeStep(state.pending.recipeSteps, event)
+				}
+			};
+
+		case 'asset':
+			if (!state.pending) {
+				return state;
+			}
+			return {
+				...state,
+				pending: {
+					...state.pending,
+					assets: upsertAsset(state.pending.assets, {
+						asset_id: event.asset_id,
+						version: event.version,
+						kind: event.kind,
+						title: event.title,
+						status: event.status
+					})
 				}
 			};
 

@@ -23,6 +23,7 @@ function userMessage(overrides: Partial<Message> = {}): Message {
 		citations: null,
 		model_id: null,
 		created_at: '2026-01-01T00:00:00Z',
+		assets: [],
 		...overrides
 	};
 }
@@ -79,7 +80,8 @@ describe('applyEvent', () => {
 			unknown: [],
 			verification: null,
 			phase: 'thinking',
-			recipeSteps: []
+			recipeSteps: [],
+			assets: []
 		});
 		expect(next.status).toBe('streaming');
 	});
@@ -278,8 +280,22 @@ describe('applyEvent', () => {
 
 		expect(state.pending?.phase).toBe('recipe');
 		expect(state.pending?.recipeSteps).toEqual([
-			{ step: 'plan_queries', index: 0, total: 3, status: 'done', detail: null },
-			{ step: 'search', index: 1, total: 3, status: 'running', detail: null }
+			{
+				recipe: 'literature_review',
+				step: 'plan_queries',
+				index: 0,
+				total: 3,
+				status: 'done',
+				detail: null
+			},
+			{
+				recipe: 'literature_review',
+				step: 'search',
+				index: 1,
+				total: 3,
+				status: 'running',
+				detail: null
+			}
 		]);
 	});
 
@@ -305,7 +321,14 @@ describe('applyEvent', () => {
 		});
 
 		expect(state.pending?.recipeSteps).toEqual([
-			{ step: 'search', index: 1, total: 3, status: 'done', detail: '5 Treffer' }
+			{
+				recipe: 'literature_review',
+				step: 'search',
+				index: 1,
+				total: 3,
+				status: 'done',
+				detail: '5 Treffer'
+			}
 		]);
 	});
 
@@ -342,6 +365,48 @@ describe('applyEvent', () => {
 			total: 3,
 			status: 'running',
 			detail: null
+		});
+
+		expect(state.pending).toBeNull();
+	});
+
+	it('collects an asset event into the pending message and updates it in place by id and version', () => {
+		let state = started();
+		state = applyEvent(state, {
+			type: 'asset',
+			asset_id: 'asset-1',
+			version: 1,
+			kind: 'typst',
+			title: 'Hausarbeit',
+			status: 'rendering'
+		});
+
+		expect(state.pending?.assets).toEqual([
+			{ asset_id: 'asset-1', version: 1, kind: 'typst', title: 'Hausarbeit', status: 'rendering' }
+		]);
+
+		state = applyEvent(state, {
+			type: 'asset',
+			asset_id: 'asset-1',
+			version: 1,
+			kind: 'typst',
+			title: 'Hausarbeit',
+			status: 'ready'
+		});
+
+		expect(state.pending?.assets).toEqual([
+			{ asset_id: 'asset-1', version: 1, kind: 'typst', title: 'Hausarbeit', status: 'ready' }
+		]);
+	});
+
+	it('ignores an asset event when there is no pending message', () => {
+		const state = applyEvent(createInitialChatState(), {
+			type: 'asset',
+			asset_id: 'asset-1',
+			version: 1,
+			kind: 'typst',
+			title: 'Hausarbeit',
+			status: 'rendering'
 		});
 
 		expect(state.pending).toBeNull();
@@ -392,6 +457,7 @@ describe('recipeProgress', () => {
 		expect(progress.done).toBe(2);
 		expect(progress.total).toBe(3);
 		expect(progress.current).toEqual({
+			recipe: 'literature_review',
 			step: 'select',
 			index: 2,
 			total: 3,

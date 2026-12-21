@@ -224,6 +224,18 @@ export type MessageToolCall = {
 	duration_ms: number | null;
 };
 
+export type AssetKind = 'typst' | 'latex' | 'pptx' | 'docx';
+
+export type AssetRenderStatus = 'rendering' | 'ready' | 'failed';
+
+export type MessageAsset = {
+	asset_id: string;
+	version: number;
+	kind: AssetKind;
+	title: string;
+	status: AssetRenderStatus;
+};
+
 export type Message = {
 	id: string;
 	chat_id: string;
@@ -234,6 +246,7 @@ export type Message = {
 	citations: MessageCitations | null;
 	model_id: string | null;
 	created_at: string;
+	assets: MessageAsset[];
 };
 
 export type ChatStreamEvent =
@@ -266,7 +279,67 @@ export type ChatStreamEvent =
 			total: number;
 			status: 'running' | 'done' | 'failed' | 'skipped';
 			detail: string | null;
+	  }
+	| {
+			type: 'asset';
+			asset_id: string;
+			version: number;
+			kind: AssetKind;
+			title: string;
+			status: AssetRenderStatus;
 	  };
+
+// --- documents ----------------------------------------------------------
+
+export type Asset = {
+	id: string;
+	project_id: string;
+	kind: AssetKind;
+	title: string;
+	current_version: number;
+	status: AssetRenderStatus | null;
+	created_at: string;
+	updated_at: string;
+};
+
+export type AssetVersion = {
+	id: string;
+	asset_id: string;
+	version: number;
+	status: AssetRenderStatus;
+	error: string | null;
+	note: string | null;
+	created_by_message_id: string | null;
+	has_output: boolean;
+	preview_count: number;
+	created_at: string;
+};
+
+export type AssetDetail = { asset: Asset; versions: AssetVersion[] };
+
+export type OutlineSlide = {
+	title: string;
+	key_message?: string | null;
+	bullets: string[];
+	source_refs: string[];
+	notes?: string | null;
+};
+
+export type Outline = {
+	title: string;
+	subtitle?: string | null;
+	slides: OutlineSlide[];
+};
+
+export type DocsStatus = { latex_available: boolean; office_available: boolean };
+
+export type ThesisScaffoldInput = { topic: string; sections?: number; author?: string };
+
+export type SlidesFromOutlineInput = {
+	topic: string;
+	format: 'pptx' | 'beamer';
+	slides?: number;
+};
 
 // --- literature search ------------------------------------------------
 

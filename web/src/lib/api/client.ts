@@ -1,6 +1,10 @@
 import { readSse } from './sse';
 import { resolveConnection, type Connection } from './connection';
 import type {
+	Asset,
+	AssetDetail,
+	AssetRenderStatus,
+	AssetVersion,
 	AuthStatus,
 	Bibliography,
 	Card,
@@ -11,6 +15,7 @@ import type {
 	Chunk,
 	ChunkDetail,
 	CitationEntry,
+	DocsStatus,
 	FlashcardsResult,
 	GenerateScopeRequest,
 	HealthStatus,
@@ -21,6 +26,7 @@ import type {
 	Model,
 	ModelRole,
 	Note,
+	Outline,
 	ProbeResult,
 	Project,
 	ProjectMode,
@@ -524,6 +530,16 @@ export async function* streamChatMessage(
 					detail: (parsed.detail as string | null) ?? null
 				};
 				break;
+			case 'asset':
+				yield {
+					type: 'asset',
+					asset_id: parsed.asset_id as string,
+					version: parsed.version as number,
+					kind: parsed.kind as Asset['kind'],
+					title: parsed.title as string,
+					status: parsed.status as AssetRenderStatus
+				};
+				break;
 			default:
 				break;
 		}
@@ -858,8 +874,105 @@ export async function* streamLiteratureReview(
 					detail: (parsed.detail as string | null) ?? null
 				};
 				break;
+			case 'asset':
+				yield {
+					type: 'asset',
+					asset_id: parsed.asset_id as string,
+					version: parsed.version as number,
+					kind: parsed.kind as Asset['kind'],
+					title: parsed.title as string,
+					status: parsed.status as AssetRenderStatus
+				};
+				break;
 			default:
 				break;
 		}
 	}
+}
+
+// --- documents --------------------------------------------------------
+
+export function listAssets(projectId: string): Promise<Asset[]> {
+	return request<Asset[]>(`/api/projects/${projectId}/assets`);
+}
+
+export function createAsset(
+	projectId: string,
+	input: { kind: 'typst' | 'latex'; title: string; source: string }
+): Promise<AssetDetail> {
+	return request<AssetDetail>(`/api/projects/${projectId}/assets`, {
+		method: 'POST',
+		body: input
+	});
+}
+
+export function getAsset(id: string): Promise<AssetDetail> {
+	return request<AssetDetail>(`/api/assets/${id}`);
+}
+
+export function updateAsset(id: string, patch: { title: string }): Promise<Asset> {
+	return request<Asset>(`/api/assets/${id}`, { method: 'PATCH', body: patch });
+}
+
+export function deleteAsset(id: string): Promise<void> {
+	return request<void>(`/api/assets/${id}`, { method: 'DELETE' });
+}
+
+export function addAssetVersion(
+	id: string,
+	input: { source?: string; outline?: Outline; note?: string }
+): Promise<AssetVersion> {
+	return request<AssetVersion>(`/api/assets/${id}/versions`, { method: 'POST', body: input });
+}
+
+// Shared by the three asset-file fetchers below: they need the raw
+// `Response` (as plain text, a blob, or - for versions whose render
+// failed - a JSON error body), which `request()` cannot give since it
+// always parses the body as JSON.
+async function requestAssetFile(path: string): Promise<Response> {
+	const connection = await resolveConnection();
+	const init = withAuthHeaders(connection, {});
+
+	let response: Response;
+	try {
+		response = await fetch(`${connection.baseUrl}${path}`, init);
+	} catch {
+		throw new ApiError(0, 'network', 'Keine Verbindung zum Server möglich.');
+	}
+
+	if (!response.ok) {
+		const json = parseJson(await response.text());
+		const errorBody = json as ServerErrorBody | undefined;
+		throw new ApiError(
+			response.status,
+			errorBody?.error?.code ?? 'unknown',
+			errorBody?.error?.message ?? `Anfrage fehlgeschlagen (${response.status}).`
+		);
+	}
+	return response;
+}
+
+// Plain text for typst/latex, a JSON-encoded outline for pptx - callers
+// decide which, the response is text either way.
+export async function fetchAssetVersionSource(id: string, version: number): Promise<string> {
+	const response = await requestAssetFile(`/api/assets/${id}/versions/${version}/source`);
+	return response.text();
+}
+
+export async function fetchAssetVersionOutput(id: string, version: number): Promise<Blob> {
+	const response = await requestAssetFile(`/api/assets/${id}/versions/${version}/output`);
+	return response.blob();
+}
+
+export async function fetchAssetVersionPreview(
+	id: string,
+	version: number,
+	page: number
+): Promise<Blob> {
+	const response = await requestAssetFile(`/api/assets/${id}/versions/${version}/preview/${page}`);
+	return response.blob();
+}
+
+export function getDocsStatus(): Promise<DocsStatus> {
+	return request<DocsStatus>('/api/docs/status');
 }
