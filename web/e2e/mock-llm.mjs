@@ -300,6 +300,81 @@ function flashcardGenerationResponse(messages) {
 	};
 }
 
+// The summary-generation endpoint sends its own user prompt (see
+// `generate_summary` in the Rust core), sharing the same system message as
+// the flashcard and quiz prompts but distinguished by its own wording.
+function isSummaryGenerationRequest(messages) {
+	return (messages ?? []).some(
+		(message) =>
+			typeof message.content === 'string' &&
+			message.content.includes('Fasse die folgenden Ausschnitte')
+	);
+}
+
+// Picks the first excerpt label out of the prompt's `<quellenausschnitte>`
+// block (see `flashcardGenerationResponse` above) and reuses it as the
+// paragraph's reference, so `resolve_source_ref` on the core side finds it.
+function summaryGenerationResponse(messages) {
+	const text = (messages ?? [])
+		.map((message) => (typeof message.content === 'string' ? message.content : ''))
+		.join('\n');
+	const match = text.match(/\[(A\d+)\]/);
+	const label = match ? match[1] : 'A1';
+	const payload = {
+		title: 'Zusammenfassung',
+		paragraphs: [{ text: 'Kurze Zusammenfassung der Quelle.', refs: [label] }]
+	};
+	return {
+		id: 'mock-summary',
+		choices: [
+			{
+				index: 0,
+				message: { role: 'assistant', content: JSON.stringify(payload) },
+				finish_reason: 'stop'
+			}
+		]
+	};
+}
+
+// The quiz-generation endpoint sends its own user prompt (see
+// `generate_quiz` in the Rust core); distinguished from the summary and
+// flashcard prompts by its own wording.
+function isQuizGenerationRequest(messages) {
+	return (messages ?? []).some(
+		(message) =>
+			typeof message.content === 'string' &&
+			message.content.includes('Quizfragen mit je vier Antwortoptionen')
+	);
+}
+
+function quizGenerationResponse(messages) {
+	const text = (messages ?? [])
+		.map((message) => (typeof message.content === 'string' ? message.content : ''))
+		.join('\n');
+	const match = text.match(/\[(A\d+)\]/);
+	const label = match ? match[1] : 'A1';
+	const questions = [
+		{
+			question: 'Worum geht es in der Quelle?',
+			options: ['Siehe Fundstelle.', 'Unzutreffend A', 'Unzutreffend B', 'Unzutreffend C'],
+			correct_index: 0,
+			explanation: 'Siehe Fundstelle.',
+			ref: label,
+			quote: null
+		}
+	];
+	return {
+		id: 'mock-quiz',
+		choices: [
+			{
+				index: 0,
+				message: { role: 'assistant', content: JSON.stringify(questions) },
+				finish_reason: 'stop'
+			}
+		]
+	};
+}
+
 const server = http.createServer(async (req, res) => {
 	if (req.method === 'GET' && req.url === '/v1/models') {
 		const body = JSON.stringify({
@@ -376,6 +451,18 @@ const server = http.createServer(async (req, res) => {
 		if (isFlashcardGenerationRequest(body.messages)) {
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify(flashcardGenerationResponse(body.messages)));
+			return;
+		}
+
+		if (isSummaryGenerationRequest(body.messages)) {
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(summaryGenerationResponse(body.messages)));
+			return;
+		}
+
+		if (isQuizGenerationRequest(body.messages)) {
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(quizGenerationResponse(body.messages)));
 			return;
 		}
 

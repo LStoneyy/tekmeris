@@ -7,15 +7,17 @@
 		deleteCard,
 		deleteNote,
 		generateFlashcards,
+		generateQuiz,
 		generateSummary,
 		getCardStats,
 		listCards,
 		listNotes,
+		listQuizzes,
 		previewCard,
 		reviewCard,
 		updateNote
 	} from '#lib/api/client.ts';
-	import type { Card, CardPreview, CardStats, Note, Source } from '#lib/api/types.ts';
+	import type { Card, CardPreview, CardStats, Note, Quiz, Source } from '#lib/api/types.ts';
 	import {
 		cardStateLabel,
 		dueLabel,
@@ -32,6 +34,7 @@
 	import Input from '#lib/components/ui/Input.svelte';
 	import Label from '#lib/components/ui/Label.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
+	import QuizTab from '#lib/components/learning/QuizTab.svelte';
 
 	let {
 		open = $bindable(false),
@@ -39,10 +42,10 @@
 		sources
 	}: { open?: boolean; projectId: string; sources: Source[] } = $props();
 
-	// A quiz tab is a later task; the array only grows by one entry then.
 	const tabs = [
 		{ value: 'notes', label: 'Notizen' },
-		{ value: 'cards', label: 'Karteikarten' }
+		{ value: 'cards', label: 'Karteikarten' },
+		{ value: 'quiz', label: 'Quiz' }
 	];
 
 	let tab = $state('notes');
@@ -52,6 +55,7 @@
 	async function loadAll(currentProjectId: string): Promise<void> {
 		notesLoading = true;
 		cardsLoading = true;
+		quizzesLoading = true;
 		try {
 			notes = await listNotes(currentProjectId);
 		} catch {
@@ -60,6 +64,13 @@
 			notesLoading = false;
 		}
 		await refreshCards(currentProjectId);
+		try {
+			quizzes = await listQuizzes(currentProjectId);
+		} catch {
+			quizzes = [];
+		} finally {
+			quizzesLoading = false;
+		}
 	}
 
 	async function refreshCards(currentProjectId: string): Promise<void> {
@@ -301,6 +312,12 @@
 		reviewFinished = false;
 	}
 
+	// --- Quiz ---------------------------------------------------------------
+
+	let quizzes: Quiz[] = $state([]);
+	let quizzesLoading = $state(false);
+	let quizzesError: string | null = $state(null);
+
 	// --- Aus Quelle erzeugen --------------------------------------------------
 
 	let genSourceId = $state('');
@@ -343,6 +360,24 @@
 		} catch (error) {
 			genError =
 				error instanceof ApiError ? error.message : 'Karteikarten konnten nicht erstellt werden.';
+		} finally {
+			genBusy = false;
+		}
+	}
+
+	async function handleGenerateQuiz(): Promise<void> {
+		if (!genSourceId) {
+			return;
+		}
+		genBusy = true;
+		genError = null;
+		genMessage = null;
+		try {
+			const result = await generateQuiz(projectId, { source_id: genSourceId });
+			quizzes = [result.quiz, ...quizzes];
+			genMessage = generationSummary(result);
+		} catch (error) {
+			genError = error instanceof ApiError ? error.message : 'Quiz konnte nicht erstellt werden.';
 		} finally {
 			genBusy = false;
 		}
@@ -555,6 +590,8 @@
 				{/if}
 			{/if}
 		</div>
+	{:else if tab === 'quiz'}
+		<QuizTab bind:quizzes loading={quizzesLoading} error={quizzesError} />
 	{/if}
 
 	<div class="mt-6 space-y-2 border-t border-border pt-4">
@@ -584,6 +621,14 @@
 				data-testid="generate-flashcards"
 			>
 				Karteikarten
+			</Button>
+			<Button
+				variant="secondary"
+				onclick={handleGenerateQuiz}
+				disabled={!genSourceId || genBusy}
+				data-testid="generate-quiz"
+			>
+				Quiz
 			</Button>
 		</div>
 		{#if genBusy}
