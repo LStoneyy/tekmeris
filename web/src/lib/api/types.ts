@@ -136,6 +136,8 @@ export type RetrievalStatus = {
 	loading: boolean;
 	indexed_chunks: number;
 	total_chunks: number;
+	mode: 'off' | 'remote' | 'local';
+	configured: boolean;
 };
 
 export type WebSearchResult = {

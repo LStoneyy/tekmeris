@@ -31,6 +31,7 @@
 	} from '#lib/api/types.ts';
 	import type { ThemePref } from '#lib/theme/theme.ts';
 	import { providerLabel } from '#lib/literature/literature-logic.ts';
+	import { describeRetrievalStatus } from '#lib/settings/retrieval-logic.ts';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Label from '#lib/components/ui/Label.svelte';
@@ -40,6 +41,7 @@
 	const SECRET_PLACEHOLDER = '***';
 	type SearchBackend = 'none' | 'searxng' | 'brave';
 	type ZoteroMode = 'none' | 'local' | 'web';
+	type EmbeddingMode = 'remote' | 'off';
 
 	const LITERATURE_PROVIDER_IDS = ['openalex', 'crossref', 'semantic_scholar'] as const;
 
@@ -59,6 +61,13 @@
 	let retrievalStatus: RetrievalStatus | null = $state(null);
 	let reindexing = $state(false);
 	let settingsError: string | null = $state(null);
+
+	let embeddingMode: EmbeddingMode = $state('remote');
+	let embeddingModel = $state('');
+	let embeddingBaseUrl = $state('');
+	let embeddingApiKey = $state('');
+	let embeddingApiKeyStored = $state(false);
+	let embeddingSaving = $state(false);
 
 	let zoteroMode: ZoteroMode = $state('none');
 	let zoteroLocalUrl = $state('');
@@ -87,6 +96,15 @@
 			braveApiKey = '';
 			doclingUrl = typeof settings['docling.url'] === 'string' ? settings['docling.url'] : '';
 			verificationEnabled = settings['verification.enabled'] !== false;
+
+			const embeddingModeSetting = settings['embedding.mode'];
+			embeddingMode = embeddingModeSetting === 'off' ? 'off' : 'remote';
+			embeddingModel =
+				typeof settings['embedding.model'] === 'string' ? settings['embedding.model'] : '';
+			embeddingBaseUrl =
+				typeof settings['embedding.base_url'] === 'string' ? settings['embedding.base_url'] : '';
+			embeddingApiKeyStored = settings['embedding.api_key'] === SECRET_PLACEHOLDER;
+			embeddingApiKey = '';
 
 			const mode = settings['zotero.mode'];
 			zoteroMode = mode === 'local' || mode === 'web' ? mode : 'none';
@@ -166,6 +184,25 @@
 	async function handleVerificationToggle(): Promise<void> {
 		verificationEnabled = !verificationEnabled;
 		await putSetting('verification.enabled', verificationEnabled);
+	}
+
+	async function handleEmbeddingSave(): Promise<void> {
+		embeddingSaving = true;
+		try {
+			await putSetting('embedding.mode', embeddingMode);
+			if (embeddingMode === 'remote') {
+				await putSetting('embedding.model', embeddingModel);
+				await putSetting('embedding.base_url', embeddingBaseUrl);
+				if (embeddingApiKey.trim().length > 0 && embeddingApiKey !== SECRET_PLACEHOLDER) {
+					await putSetting('embedding.api_key', embeddingApiKey);
+					embeddingApiKeyStored = true;
+					embeddingApiKey = '';
+				}
+			}
+			retrievalStatus = await getRetrievalStatus();
+		} finally {
+			embeddingSaving = false;
+		}
 	}
 
 	async function handleReindex(): Promise<void> {
@@ -597,11 +634,62 @@
 
 	<section class="space-y-3">
 		<h2 class="text-base font-semibold">Suche in Quellen</h2>
+
+		<div>
+			<Label for="embedding-mode">Semantische Suche</Label>
+			<Select
+				id="embedding-mode"
+				data-testid="embedding-mode"
+				value={embeddingMode}
+				onchange={(e: Event) => {
+					embeddingMode = (e.target as HTMLSelectElement).value as EmbeddingMode;
+				}}
+			>
+				<option value="remote">Externer Dienst</option>
+				<option value="off">Aus (nur Volltextsuche)</option>
+			</Select>
+		</div>
+
+		{#if embeddingMode === 'remote'}
+			<div>
+				<Label for="embedding-model">Modell</Label>
+				<Input
+					id="embedding-model"
+					data-testid="embedding-model"
+					bind:value={embeddingModel}
+					placeholder="bge-m3"
+				/>
+			</div>
+			<div>
+				<Label for="embedding-base-url">Adresse (optional)</Label>
+				<Input
+					id="embedding-base-url"
+					data-testid="embedding-base-url"
+					bind:value={embeddingBaseUrl}
+				/>
+				<p class="mt-1 text-sm text-muted-foreground">
+					Leer lassen, um die Adresse des Modellanbieters zu verwenden.
+				</p>
+			</div>
+			<div>
+				<Label for="embedding-api-key">API-Schlüssel (optional)</Label>
+				<Input
+					id="embedding-api-key"
+					data-testid="embedding-api-key"
+					type="password"
+					bind:value={embeddingApiKey}
+					placeholder={embeddingApiKeyStored ? 'hinterlegt' : ''}
+				/>
+			</div>
+		{/if}
+
+		<Button data-testid="embedding-save" onclick={handleEmbeddingSave} disabled={embeddingSaving}>
+			Speichern
+		</Button>
+
 		{#if retrievalStatus}
-			<p class="text-sm text-muted-foreground">
-				Embedding-Modell: {retrievalStatus.embedder?.id ?? 'keines'} · Reranker: {retrievalStatus
-					.reranker?.id ?? 'keiner'} ·
-				{retrievalStatus.loading ? 'wird geladen …' : 'bereit'}
+			<p class="text-sm text-muted-foreground" data-testid="retrieval-status-text">
+				{describeRetrievalStatus(retrievalStatus)}
 			</p>
 			<p class="text-sm text-muted-foreground">
 				{retrievalStatus.indexed_chunks} von {retrievalStatus.total_chunks} Abschnitten indiziert
