@@ -1,4 +1,5 @@
 pub mod auth;
+mod bibliography;
 mod chats;
 mod health;
 mod literature;
@@ -126,6 +127,8 @@ pub fn router(state: AppState) -> Router {
         .route("/zotero/status", get(zotero::status))
         .route("/zotero/search", get(zotero::search))
         .route("/projects/{id}/zotero/import", post(zotero::import))
+        .route("/projects/{id}/bibliography", get(bibliography::get))
+        .route("/projects/{id}/bibliography.bib", get(bibliography::bibtex))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

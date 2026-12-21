@@ -10,6 +10,7 @@ use super::literature_search::LiteratureSearchTool;
 use super::search_sources::SearchSourcesTool;
 use super::web_fetch::WebFetchTool;
 use super::web_search::WebSearchTool;
+use super::zotero_bibliography::ZoteroBibliographyTool;
 use super::zotero_get_item::ZoteroGetItemTool;
 use super::zotero_get_pdf::ZoteroGetPdfTool;
 use super::zotero_search::ZoteroSearchTool;
@@ -44,6 +45,7 @@ impl ToolRegistry {
             Arc::new(ZoteroSearchTool) as Arc<dyn Tool>,
             Arc::new(ZoteroGetItemTool) as Arc<dyn Tool>,
             Arc::new(ZoteroGetPdfTool) as Arc<dyn Tool>,
+            Arc::new(ZoteroBibliographyTool) as Arc<dyn Tool>,
         ] {
             tools.insert(tool.spec().name, tool);
         }
@@ -228,6 +230,7 @@ mod tests {
                 "zotero_search",
                 "zotero_get_item",
                 "zotero_get_pdf",
+                "zotero_bibliography",
             ]
         );
     }

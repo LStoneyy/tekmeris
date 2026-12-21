@@ -113,6 +113,7 @@ const RESEARCH_TOOLS: &[&str] = &[
     "zotero_search",
     "zotero_get_item",
     "zotero_get_pdf",
+    "zotero_bibliography",
 ];
 const LEGAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
 const INVOICE_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
@@ -122,12 +123,14 @@ const LEARN_TOOLS: &[&str] = &[
     "zotero_search",
     "zotero_get_item",
     "zotero_get_pdf",
+    "zotero_bibliography",
 ];
 const WRITE_TOOLS: &[&str] = &[
     "search_sources",
     "zotero_search",
     "zotero_get_item",
     "zotero_get_pdf",
+    "zotero_bibliography",
 ];
 
 /// Looks up the fixed spec for `mode`. Mode specs are static data, not
@@ -251,6 +254,7 @@ mod tests {
                 "zotero_search",
                 "zotero_get_item",
                 "zotero_get_pdf",
+                "zotero_bibliography",
             ]
         );
         assert_eq!(
@@ -267,7 +271,8 @@ mod tests {
                 "search_sources",
                 "zotero_search",
                 "zotero_get_item",
-                "zotero_get_pdf"
+                "zotero_get_pdf",
+                "zotero_bibliography",
             ]
         );
         assert_eq!(
@@ -276,7 +281,8 @@ mod tests {
                 "search_sources",
                 "zotero_search",
                 "zotero_get_item",
-                "zotero_get_pdf"
+                "zotero_get_pdf",
+                "zotero_bibliography",
             ]
         );
     }

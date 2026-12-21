@@ -33,8 +33,6 @@ fn done() -> Result<StreamEvent, LlmError> {
 async fn run_pipeline_offline_with_a_mock_provider_produces_a_shaped_report() {
     let eval_dir = eval_dir();
     let pdfs_dir = eval_dir.join("pdfs");
-    tekmeris_eval::pdf::generate_all(&eval_dir.join("corpus"), &pdfs_dir)
-        .expect("generate the sample PDFs first");
 
     let mock = Arc::new(MockProvider::new());
     for _ in 0..10 {

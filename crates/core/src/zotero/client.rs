@@ -5,7 +5,6 @@
 //! to know which one is configured.
 
 use std::fmt;
-use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -384,6 +383,12 @@ impl ZoteroClient for LocalZotero {
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| ZoteroError::Other("Weiterleitung ohne Ziel".to_string()))?
                 .to_string();
+            // Only a Zotero on this machine may point us at a file on disk.
+            if !is_loopback_base(&self.base_url) {
+                return Err(ZoteroError::Other(
+                    "Dateiverweise werden nur von einem lokalen Zotero angenommen".to_string(),
+                ));
+            }
             return read_local_file_redirect(&location).await;
         }
         if status.as_u16() == 404 {
@@ -398,13 +403,28 @@ impl ZoteroClient for LocalZotero {
     }
 }
 
+/// Whether `base_url` points at this machine.
+fn is_loopback_base(base_url: &str) -> bool {
+    let Ok(url) = url::Url::parse(base_url) else {
+        return false;
+    };
+    match url.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 /// Reads a PDF the local Zotero API redirected to via a `file://` URL,
 /// refusing anything that isn't an on-disk, size-capped `.pdf` file.
 async fn read_local_file_redirect(location: &str) -> Result<Vec<u8>, ZoteroError> {
-    let path_str = location
-        .strip_prefix("file://")
+    let path = url::Url::parse(location)
+        .ok()
+        .filter(|u| u.scheme() == "file")
+        .and_then(|u| u.to_file_path().ok())
         .ok_or_else(|| ZoteroError::Other("unerwartetes Weiterleitungsziel".to_string()))?;
-    let path = Path::new(path_str);
+    let path = path.as_path();
     if path.extension().and_then(|e| e.to_str()) != Some("pdf") {
         return Err(ZoteroError::NotPdf);
     }
@@ -616,5 +636,32 @@ mod tests {
         let json = r#"[{"key":"NOTE1","data":{"itemType":"note"}}]"#;
         let key = first_pdf_attachment(json.as_bytes()).unwrap();
         assert_eq!(key, None);
+    }
+    #[test]
+    fn only_loopback_base_urls_count_as_local() {
+        assert!(is_loopback_base("http://127.0.0.1:23119"));
+        assert!(is_loopback_base("http://localhost:23119"));
+        assert!(is_loopback_base("http://[::1]:23119"));
+        assert!(!is_loopback_base("http://192.168.1.20:23119"));
+        assert!(!is_loopback_base("https://zotero.example.org"));
+        assert!(!is_loopback_base("kein url"));
+    }
+
+    #[tokio::test]
+    async fn file_redirect_reads_a_pdf_and_refuses_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("Aufsatz mit Leerzeichen.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 test").unwrap();
+        let location = url::Url::from_file_path(&pdf).unwrap().to_string();
+        let bytes = read_local_file_redirect(&location).await.unwrap();
+        assert_eq!(bytes, b"%PDF-1.4 test");
+
+        let txt = dir.path().join("notiz.txt");
+        std::fs::write(&txt, b"geheim").unwrap();
+        let location = url::Url::from_file_path(&txt).unwrap().to_string();
+        assert!(read_local_file_redirect(&location).await.is_err());
+        assert!(read_local_file_redirect("http://example.org/a.pdf")
+            .await
+            .is_err());
     }
 }
