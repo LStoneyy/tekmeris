@@ -12,6 +12,7 @@
 	import SourcesPanel from '#lib/components/sources/SourcesPanel.svelte';
 	import BibliographyPanel from '#lib/components/literature/BibliographyPanel.svelte';
 	import DocumentDialog from '#lib/components/docs/DocumentDialog.svelte';
+	import type { SlidesFromOutlineInput, ThesisScaffoldInput } from '#lib/api/types.ts';
 
 	const workspace = new WorkspaceStore();
 	const sourcesStore = new SourcesStore();
@@ -27,6 +28,20 @@
 		documentDialogAssetId = assetId;
 		documentDialogInitialTab = initialTab;
 		documentDialogOpen = true;
+	}
+
+	// Runs a document recipe started from the documents dialog in the
+	// current chat, the same way the literature recipe runs from the
+	// composer: the workspace creates a chat first if none is selected yet.
+	async function startDocumentRecipe(
+		recipe: 'thesis_scaffold' | 'slides_from_outline',
+		input: ThesisScaffoldInput | SlidesFromOutlineInput
+	): Promise<void> {
+		if (recipe === 'thesis_scaffold') {
+			await workspace.runThesisScaffold(input);
+		} else {
+			await workspace.runSlidesFromOutline(input as SlidesFromOutlineInput);
+		}
 	}
 
 	onDestroy(() => sourcesStore.dispose());
@@ -122,6 +137,7 @@
 			projectId={workspace.projectId}
 			{documentsRefreshToken}
 			onopendocument={openDocument}
+			onrecipestart={startDocumentRecipe}
 		/>
 	{/snippet}
 	{#snippet literature()}

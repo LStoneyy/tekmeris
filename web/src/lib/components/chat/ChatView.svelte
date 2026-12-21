@@ -7,7 +7,8 @@
 		messageVerification,
 		recipeProgress
 	} from '#lib/chat/chat-state.ts';
-	import { recipeStepLabel, recipeSummaryLabel } from '#lib/literature/literature-logic.ts';
+	import { recipeSummaryLabel } from '#lib/literature/literature-logic.ts';
+	import { recipePendingLabel, recipeStepLabel } from '#lib/chat/recipe-labels.ts';
 	import { chatTitle, modeLabel } from '#lib/util/format.ts';
 	import { resolve } from '$app/paths';
 	import type { LiteratureReviewInput } from '#lib/api/types.ts';
@@ -33,9 +34,20 @@
 		searching: 'durchsucht Quellen …',
 		answering: 'schreibt …',
 		summarizing: 'fasst Verlauf zusammen …',
-		verifying: 'prüft Belege …',
-		recipe: 'führt die Literaturrecherche aus …'
+		verifying: 'prüft Belege …'
 	};
+
+	// Reads the phase label for the pending message, giving the `recipe`
+	// phase its own line per recipe instead of the generic ones above.
+	function pendingPhaseLabel(pending: {
+		phase: string;
+		recipeSteps: { recipe: string }[];
+	}): string {
+		if (pending.phase === 'recipe') {
+			return recipePendingLabel(pending.recipeSteps[0]?.recipe ?? null);
+		}
+		return PHASE_LABELS[pending.phase] ?? '';
+	}
 
 	const STEP_STATUS_ICON: Record<string, string> = {
 		running: '●',
@@ -204,7 +216,7 @@
 											<span class={STEP_STATUS_CLASS[step.status]} aria-hidden="true">
 												{STEP_STATUS_ICON[step.status]}
 											</span>
-											{recipeStepLabel(step.step)}
+											{recipeStepLabel(step.recipe, step.step)}
 											{#if step.detail}
 												<span class="block pl-4 text-xs text-muted-foreground">{step.detail}</span>
 											{/if}
@@ -229,7 +241,7 @@
 					/>
 					{#if workspace.chat.pending.recipeSteps.length === 0}
 						<p class="text-xs text-muted-foreground" data-testid="chat-phase">
-							{PHASE_LABELS[workspace.chat.pending.phase]}
+							{pendingPhaseLabel(workspace.chat.pending)}
 						</p>
 					{/if}
 				{/if}

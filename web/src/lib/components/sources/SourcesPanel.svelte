@@ -17,17 +17,23 @@
 	import LiteratureDialog from '#lib/components/literature/LiteratureDialog.svelte';
 	import LearningDialog from '#lib/components/learning/LearningDialog.svelte';
 	import DocumentsDialog from '#lib/components/docs/DocumentsDialog.svelte';
+	import type { SlidesFromOutlineInput, ThesisScaffoldInput } from '#lib/api/types.ts';
 
 	let {
 		store,
 		projectId,
 		documentsRefreshToken = 0,
-		onopendocument = () => {}
+		onopendocument = () => {},
+		onrecipestart = () => {}
 	}: {
 		store: SourcesStore;
 		projectId: string | null;
 		documentsRefreshToken?: number;
 		onopendocument?: (assetId: string, initialTab?: 'preview' | 'source') => void;
+		onrecipestart?: (
+			recipe: 'thesis_scaffold' | 'slides_from_outline',
+			input: ThesisScaffoldInput | SlidesFromOutlineInput
+		) => void;
 	} = $props();
 
 	let literatureOpen = $state(false);
@@ -352,5 +358,6 @@
 		{projectId}
 		refreshToken={documentsRefreshToken}
 		onopen={onopendocument}
+		{onrecipestart}
 	/>
 {/if}

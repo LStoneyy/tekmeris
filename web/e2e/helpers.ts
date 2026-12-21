@@ -70,13 +70,17 @@ export async function sendMessage(page: Page, text: string): Promise<void> {
  * and navigates to it. Specs that count chats or projects use this so they
  * do not depend on what other spec files left behind on the shared server.
  */
-export async function createIsolatedProject(page: Page, name: string): Promise<string> {
+export async function createIsolatedProject(
+	page: Page,
+	name: string,
+	mode: string = 'general'
+): Promise<string> {
 	const modelsResponse = await page.request.get('/api/models');
 	const models = (await modelsResponse.json()) as { id: string; role: string }[];
 	const mainModel = models.find((m) => m.role === 'main');
 
 	const response = await page.request.post('/api/projects', {
-		data: { name, mode: 'general', main_model_id: mainModel?.id ?? null }
+		data: { name, mode, main_model_id: mainModel?.id ?? null }
 	});
 	const project = (await response.json()) as { id: string };
 	await page.goto(`/?project=${project.id}`);

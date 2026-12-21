@@ -33,7 +33,9 @@ import {
 	generateFlashcards,
 	generateQuiz,
 	listRecipes,
-	streamLiteratureReview
+	streamLiteratureReview,
+	streamThesisScaffold,
+	streamSlidesFromOutline
 } from './client';
 import { resetConnection } from './connection';
 import type { ChatStreamEvent } from './types';
@@ -759,5 +761,66 @@ describe('recipes', () => {
 		}
 
 		await expect(run()).rejects.toMatchObject({ status: 422, code: 'model_missing' });
+	});
+
+	it('streams a thesis scaffold turn against its own recipe path', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+				expect(path).toBe('/api/chats/chat-1/recipes/thesis_scaffold');
+				expect(init?.method).toBe('POST');
+				expect(init?.body).toBe(JSON.stringify({ topic: 'Stadtgeschichte', sections: 5 }));
+				return sseResponse([
+					'event: message_start\ndata: {"user_message":{"id":"u1"},"assistant_message_id":"a1"}\n\n',
+					'event: recipe_step\ndata: {"recipe":"thesis_scaffold","step":"sources","index":0,"total":3,"status":"done","detail":null}\n\n',
+					'event: done\ndata: {"message":{"id":"a1","content":""}}\n\n'
+				]);
+			})
+		);
+
+		const events: ChatStreamEvent[] = [];
+		for await (const event of streamThesisScaffold('chat-1', {
+			topic: 'Stadtgeschichte',
+			sections: 5
+		})) {
+			events.push(event);
+		}
+
+		expect(events[1]).toEqual({
+			type: 'recipe_step',
+			recipe: 'thesis_scaffold',
+			step: 'sources',
+			index: 0,
+			total: 3,
+			status: 'done',
+			detail: null
+		});
+	});
+
+	it('streams a slides-from-outline turn against its own recipe path', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
+				expect(path).toBe('/api/chats/chat-1/recipes/slides_from_outline');
+				expect(init?.body).toBe(
+					JSON.stringify({ topic: 'Stadtgeschichte', format: 'pptx', slides: 8 })
+				);
+				return sseResponse([
+					'event: message_start\ndata: {"user_message":{"id":"u1"},"assistant_message_id":"a1"}\n\n',
+					'event: done\ndata: {"message":{"id":"a1","content":""}}\n\n'
+				]);
+			})
+		);
+
+		const events: ChatStreamEvent[] = [];
+		for await (const event of streamSlidesFromOutline('chat-1', {
+			topic: 'Stadtgeschichte',
+			format: 'pptx',
+			slides: 8
+		})) {
+			events.push(event);
+		}
+
+		expect(events).toHaveLength(2);
 	});
 });

@@ -11,10 +11,19 @@ import {
 	listMessages,
 	streamChatMessage,
 	streamLiteratureReview,
+	streamSlidesFromOutline,
+	streamThesisScaffold,
 	updateChat as apiUpdateChat,
 	updateProject as apiUpdateProject
 } from '../api/client.ts';
-import type { Chat, ChatStreamEvent, LiteratureReviewInput, Project } from '../api/types.ts';
+import type {
+	Chat,
+	ChatStreamEvent,
+	LiteratureReviewInput,
+	Project,
+	SlidesFromOutlineInput,
+	ThesisScaffoldInput
+} from '../api/types.ts';
 import {
 	abort as applyAbort,
 	applyEvent,
@@ -195,6 +204,22 @@ export class WorkspaceStore {
 			return;
 		}
 		await this.runStream(chatId, (signal) => streamLiteratureReview(chatId, input, { signal }));
+	}
+
+	async runThesisScaffold(input: ThesisScaffoldInput): Promise<void> {
+		const chatId = await this.ensureChat();
+		if (!chatId) {
+			return;
+		}
+		await this.runStream(chatId, (signal) => streamThesisScaffold(chatId, input, { signal }));
+	}
+
+	async runSlidesFromOutline(input: SlidesFromOutlineInput): Promise<void> {
+		const chatId = await this.ensureChat();
+		if (!chatId) {
+			return;
+		}
+		await this.runStream(chatId, (signal) => streamSlidesFromOutline(chatId, input, { signal }));
 	}
 
 	// Resolves to the chat a send should land in, creating one first if

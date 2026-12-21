@@ -39,7 +39,9 @@ import type {
 	RetrievalStatus,
 	SearchResponse,
 	SearchSettingsTestResult,
+	SlidesFromOutlineInput,
 	Source,
+	ThesisScaffoldInput,
 	ToolRun,
 	VerificationReport,
 	WebSearchResponse,
@@ -754,9 +756,13 @@ export function listRecipes(): Promise<RecipeInfo[]> {
 	return request<RecipeInfo[]>('/api/recipes');
 }
 
-export async function* streamLiteratureReview(
+// Shared by every recipe (literature review, thesis scaffold, slide deck):
+// streams the recipe's turn over SSE exactly like a normal chat message,
+// interleaving recipe_step and asset events with the usual ones.
+export async function* streamRecipe<TInput>(
 	chatId: string,
-	input: LiteratureReviewInput,
+	recipeId: string,
+	input: TInput,
 	options: { signal?: AbortSignal } = {}
 ): AsyncGenerator<ChatStreamEvent> {
 	const connection = await resolveConnection();
@@ -776,10 +782,7 @@ export async function* streamLiteratureReview(
 
 	let response: Response;
 	try {
-		response = await fetch(
-			`${connection.baseUrl}/api/chats/${chatId}/recipes/literature_review`,
-			init
-		);
+		response = await fetch(`${connection.baseUrl}/api/chats/${chatId}/recipes/${recipeId}`, init);
 	} catch {
 		throw new ApiError(0, 'network', 'Keine Verbindung zum Server möglich.');
 	}
@@ -888,6 +891,30 @@ export async function* streamLiteratureReview(
 				break;
 		}
 	}
+}
+
+export function streamLiteratureReview(
+	chatId: string,
+	input: LiteratureReviewInput,
+	options: { signal?: AbortSignal } = {}
+): AsyncGenerator<ChatStreamEvent> {
+	return streamRecipe(chatId, 'literature_review', input, options);
+}
+
+export function streamThesisScaffold(
+	chatId: string,
+	input: ThesisScaffoldInput,
+	options: { signal?: AbortSignal } = {}
+): AsyncGenerator<ChatStreamEvent> {
+	return streamRecipe(chatId, 'thesis_scaffold', input, options);
+}
+
+export function streamSlidesFromOutline(
+	chatId: string,
+	input: SlidesFromOutlineInput,
+	options: { signal?: AbortSignal } = {}
+): AsyncGenerator<ChatStreamEvent> {
+	return streamRecipe(chatId, 'slides_from_outline', input, options);
 }
 
 // --- documents --------------------------------------------------------

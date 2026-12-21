@@ -448,6 +448,23 @@ const server = http.createServer(async (req, res) => {
 			return;
 		}
 
+		// Used by the document-in-chat e2e spec: the writing/general modes
+		// offer `create_document`, and once its result is back in the
+		// conversation the turn falls through to the generic streamed
+		// answer below, same as the web-search tool call above.
+		if (
+			offersTool(body, 'create_document') &&
+			userText.includes('Lege ein Testdokument an') &&
+			!hasToolResult
+		) {
+			await streamToolCall(res, 'create_document', {
+				kind: 'typst',
+				title: 'Testdokument',
+				source: '= Testdokument\n\nErster Absatz.'
+			});
+			return;
+		}
+
 		if (isFlashcardGenerationRequest(body.messages)) {
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify(flashcardGenerationResponse(body.messages)));
