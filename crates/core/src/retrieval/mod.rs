@@ -6,6 +6,8 @@ pub mod vector;
 
 #[cfg(feature = "local-embeddings")]
 pub mod fastembed;
+#[cfg(feature = "local-embeddings")]
+pub mod model_store;
 
 pub use embed::{Embedder, Reranker};
 pub use indexer::{reindex_all_ready_sources, VectorIndexer};

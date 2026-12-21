@@ -8,26 +8,57 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::embed::{Embedder, Reranker};
+use super::model_store::{self, DownloadOptions};
 
 const BATCH_SIZE: usize = 32;
 
-/// Keeps model downloads anonymous and inside the data directory.
+/// Files every text embedding/reranking model in `fastembed` needs besides
+/// its own weight file(s): see `fastembed::common::load_tokenizer_hf_hub`,
+/// which always fetches exactly these four, regardless of model.
+const TOKENIZER_FILES: [&str; 4] = [
+    "tokenizer.json",
+    "config.json",
+    "special_tokens_map.json",
+    "tokenizer_config.json",
+];
+
+fn files_for(model_file: &str, additional_files: &[String]) -> Vec<String> {
+    let mut files = Vec::with_capacity(1 + additional_files.len() + TOKENIZER_FILES.len());
+    files.push(model_file.to_string());
+    files.extend(additional_files.iter().cloned());
+    files.extend(TOKENIZER_FILES.iter().map(|f| f.to_string()));
+    files
+}
+
+/// Blocks the download library from ever sending the user's Hugging Face
+/// credential, as far as it can be blocked without touching `HOME` (the
+/// same core also runs inside the desktop app, where `HOME` is shared
+/// with everything else the process does).
 ///
-/// The download library looks for a Hugging Face token under `HF_HOME`,
-/// and without that variable under the user's home directory, and would
-/// send it along. Pointing `HF_HOME` at our own models directory (which
-/// never holds a token file) makes both lookups come back empty and also
-/// keeps the cache out of `~/.cache/huggingface`.
+/// `fastembed`/`hf-hub` look for a token in two places: a `token` file
+/// under `HF_HOME` (empty here, since this directory never holds one),
+/// and, when that comes up empty, the real credential file under the
+/// user's home directory (`~/.cache/huggingface/token`). There is no
+/// switch to turn the second lookup off; the library still reads that
+/// file if it exists. What this function *can* do, and does, is make
+/// sure a credential read that way can never reach the real hub: it
+/// points `HF_ENDPOINT` at a dead local address, so the one place a stray
+/// token could be sent to is `127.0.0.1:9`, nothing reachable. On top of
+/// that, we never let the library download anything itself in the first
+/// place (see `model_store`), so in practice this fallback read-and-send
+/// path is never exercised.
 ///
-/// The library offers no option for this, hence the environment variable.
-/// It has to be set once at startup, before the first model is loaded.
+/// Has to be set once at startup, before the first model is loaded.
 pub fn confine_hf_downloads(models_dir: &Path) -> PathBuf {
     let _ = std::fs::create_dir_all(models_dir);
     // SAFETY: called once while the state is being built, before any model
-    // is loaded; nothing else in this process reads or writes `HF_HOME`.
+    // is loaded; nothing else in this process reads or writes these
+    // variables.
     unsafe {
         std::env::set_var("HF_HOME", models_dir);
         std::env::remove_var("HF_TOKEN");
+        std::env::set_var("HF_ENDPOINT", "http://127.0.0.1:9");
+        std::env::set_var("HF_HUB_OFFLINE", "1");
     }
     models_dir.to_path_buf()
 }
@@ -96,6 +127,19 @@ impl FastEmbedder {
     ) -> anyhow::Result<T> {
         let mut guard = inner.lock().expect("fastembed mutex poisoned");
         if guard.is_none() {
+            let model_info = ::fastembed::TextEmbedding::get_model_info(&model)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            let files = files_for(&model_info.model_file, &model_info.additional_files);
+            let repo_id = model_info.model_code.clone();
+            tokio::runtime::Handle::current()
+                .block_on(model_store::ensure_model_cached(
+                    cache_dir,
+                    &repo_id,
+                    &files,
+                    &DownloadOptions::default(),
+                ))
+                .map_err(|e| anyhow::anyhow!("Modell konnte nicht heruntergeladen werden: {e}"))?;
+
             let options =
                 ::fastembed::TextInitOptions::new(model).with_cache_dir(cache_dir.to_path_buf());
             let embedding =
@@ -204,6 +248,20 @@ impl Reranker for FastReranker {
         tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<f32>> {
             let mut guard = inner.lock().expect("fastembed mutex poisoned");
             if guard.is_none() {
+                let model_info = ::fastembed::TextRerank::get_model_info(&model);
+                let files = files_for(&model_info.model_file, &model_info.additional_files);
+                let repo_id = model_info.model_code.clone();
+                tokio::runtime::Handle::current()
+                    .block_on(model_store::ensure_model_cached(
+                        &cache_dir,
+                        &repo_id,
+                        &files,
+                        &DownloadOptions::default(),
+                    ))
+                    .map_err(|e| {
+                        anyhow::anyhow!("Reranker-Modell konnte nicht heruntergeladen werden: {e}")
+                    })?;
+
                 let options = ::fastembed::RerankInitOptions::new(model).with_cache_dir(cache_dir);
                 let reranker =
                     ::fastembed::TextRerank::try_new(options).map_err(|e| anyhow::anyhow!(e))?;
@@ -237,6 +295,7 @@ mod tests {
 
     #[test]
     fn confine_hf_downloads_creates_an_empty_dir_with_no_token_file() {
+        let _guard = super::model_store::ENV_TEST_LOCK.lock().unwrap();
         let tmp =
             std::env::temp_dir().join(format!("tekmeris-hf-confine-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
@@ -244,6 +303,10 @@ mod tests {
         assert!(safe_home.starts_with(&tmp));
         assert!(safe_home.is_dir());
         assert!(!safe_home.join("token").exists());
+        assert_eq!(std::env::var("HF_HOME").unwrap(), tmp.to_str().unwrap());
+        assert!(std::env::var("HF_TOKEN").is_err());
+        assert_eq!(std::env::var("HF_ENDPOINT").unwrap(), "http://127.0.0.1:9");
+        assert_eq!(std::env::var("HF_HUB_OFFLINE").unwrap(), "1");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

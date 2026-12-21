@@ -6537,6 +6537,7 @@ dependencies = [
  "futures",
  "futures-util",
  "hex",
+ "hf-hub",
  "htmd",
  "http-body-util",
  "jsonschema",

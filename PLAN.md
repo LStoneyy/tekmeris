@@ -212,14 +212,14 @@ Jede Phase endet mit einem prüfbaren Ergebnis. Die Phasen in Reihenfolge abarbe
 
 ### Phase 2 – Quellen und Belege
 
-- [ ] Upload (PDF, DOCX, Markdown, TXT) und Ingest über Docling (URL konfigurierbar), Fallback auf einfache Textextraktion
-- [ ] Chunking mit Seitenbezug, Embeddings (fastembed), FTS5 + sqlite-vec, Hybrid-Suche mit RRF, Reranker
-- [ ] Such-Adapter (`SearchProvider`) mit SearXNG und Brave, `web_fetch` mit Readability, Webseiten als Quelle speichern
-- [ ] Harness: Modi, Tool-Registry, Agent-Loop, JSON-Schema-Erzwingung, Tool-Call-Fallback
-- [ ] Belege per ID, `citations` in der API, Zitatmarker in der UI, Quellpanel mit markierter Passage
-- [ ] Prüfschritt mit Satz-Markierung
-- [ ] Docling- und SearXNG-Dienste in `compose.yaml`
-- [ ] Testsatz: 10 Fragen zu 3 Beispiel-PDFs mit erwarteten Fundstellen als automatischer Eval (`cargo test --features eval` oder eigenes CLI)
+- [x] Upload (PDF, DOCX, Markdown, TXT) und Ingest über Docling (URL konfigurierbar), Fallback auf einfache Textextraktion
+- [x] Chunking mit Seitenbezug, Embeddings (fastembed), FTS5 + sqlite-vec, Hybrid-Suche mit RRF, Reranker
+- [x] Such-Adapter (`SearchProvider`) mit SearXNG und Brave, `web_fetch` mit Readability, Webseiten als Quelle speichern
+- [x] Harness: Modi, Tool-Registry, Agent-Loop, JSON-Schema-Erzwingung, Tool-Call-Fallback
+- [x] Belege per ID, `citations` in der API, Zitatmarker in der UI, Quellpanel mit markierter Passage
+- [x] Prüfschritt mit Satz-Markierung
+- [x] Docling- und SearXNG-Dienste in `compose.yaml`
+- [x] Testsatz: 10 Fragen zu 3 Beispiel-PDFs mit erwarteten Fundstellen als automatischer Eval (`cargo test --features eval` oder eigenes CLI)
 
 **Fertig, wenn:** Ein Qwen-Modell mit rund 27B beantwortet mindestens 8 von 10 Testfragen mit korrekter Fundstelle (Quelle und Seite), und ungedeckte Sätze werden markiert.
 
