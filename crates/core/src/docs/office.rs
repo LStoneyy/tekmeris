@@ -329,6 +329,23 @@ fn build_batch(outline: &SlideOutline) -> Vec<Value> {
         }
     }
 
+    // Readable body text: the default layout sets it far too small for a
+    // projected slide. The body placeholder is the second shape; a slide
+    // without body text has none.
+    for (index, slide) in outline.slides.iter().enumerate() {
+        let has_body = slide.key_message.is_some()
+            || !slide.bullets.is_empty()
+            || !slide.source_refs.is_empty();
+        if has_body {
+            let slide_number = index + 2;
+            items.push(json!({
+                "command": "set",
+                "path": format!("/slide[{slide_number}]/shape[2]"),
+                "props": { "size": "24", "list": "bullet", "lineSpacing": "1.2x", "autoFit": "normal" },
+            }));
+        }
+    }
+
     items
 }
 
@@ -714,7 +731,7 @@ exit 0
     #[test]
     fn build_batch_matches_the_specified_shape() {
         let batch = build_batch(&outline());
-        assert_eq!(batch.len(), 4); // title + 2 slides + 1 notes `set`
+        assert_eq!(batch.len(), 5); // title + 2 slides + notes + body style
 
         assert_eq!(batch[0]["command"], "add");
         assert_eq!(batch[0]["props"]["layout"], "Title Slide");
@@ -734,5 +751,10 @@ exit 0
         assert_eq!(batch[3]["command"], "set");
         assert_eq!(batch[3]["path"], "/slide[2]");
         assert_eq!(batch[3]["props"]["notes"], "Notiz");
+
+        // Only the slide that has body text gets its body styled.
+        assert_eq!(batch[4]["command"], "set");
+        assert_eq!(batch[4]["path"], "/slide[2]/shape[2]");
+        assert_eq!(batch[4]["props"]["list"], "bullet");
     }
 }

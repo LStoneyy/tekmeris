@@ -11,6 +11,7 @@ use crate::db::assets as assets_db;
 use crate::db::messages::{self, MessageRecord};
 use crate::db::{tool_runs as tool_runs_db, DbResult};
 use crate::harness::agent::{ToolRunRecord, TurnOutcome};
+use crate::tools::documents::WRITE_TOOL_NAMES;
 
 /// Distinguishes "field omitted" (`None`, default) from "field present"
 /// (`Some(value)`, where `value` may itself be `null`) for PATCH bodies
@@ -125,15 +126,27 @@ pub(crate) async fn persist_tool_runs(
 /// normal chat turn link those versions to its assistant message exactly
 /// the way a recipe already does for the asset(s) it creates itself.
 pub(crate) fn created_assets_from_tool_runs(tool_runs: &[ToolRunRecord]) -> Vec<(String, i64)> {
-    tool_runs
-        .iter()
-        .filter(|r| r.status == "ok")
-        .filter_map(|r| {
-            let asset_id = r.data.get("asset_id")?.as_str()?.to_string();
-            let version = r.data.get("version")?.as_i64()?;
-            Some((asset_id, version))
-        })
-        .collect()
+    // Only tools that write a version count: reading tools carry the same
+    // fields in `data`, and linking those would move an older version
+    // away from the message that really produced it. Several edits of one
+    // document in a turn collapse to its newest version.
+    let mut created: Vec<(String, i64)> = Vec::new();
+    for run in tool_runs.iter().filter(|r| r.status == "ok") {
+        if !WRITE_TOOL_NAMES.contains(&run.tool.as_str()) {
+            continue;
+        }
+        let Some(asset_id) = run.data.get("asset_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(version) = run.data.get("version").and_then(|v| v.as_i64()) else {
+            continue;
+        };
+        match created.iter_mut().find(|(id, _)| id == asset_id) {
+            Some(entry) => entry.1 = entry.1.max(version),
+            None => created.push((asset_id.to_string(), version)),
+        }
+    }
+    created
 }
 
 /// Links every `(asset_id, version)` pair to `message_id`, logging
@@ -170,5 +183,38 @@ impl Drop for RunningTurnGuard {
         if let Ok(mut guard) = self.map.lock() {
             guard.remove(&self.chat_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod created_assets_tests {
+    use super::*;
+
+    fn run(tool: &str, status: &str, asset_id: &str, version: i64) -> ToolRunRecord {
+        ToolRunRecord {
+            id: "r".into(),
+            tool: tool.into(),
+            arguments: json!({}),
+            status: status.into(),
+            summary: String::new(),
+            content: String::new(),
+            data: json!({ "asset_id": asset_id, "version": version }),
+            duration_ms: 0,
+        }
+    }
+
+    #[test]
+    fn only_written_versions_count_and_collapse_to_the_newest() {
+        let runs = vec![
+            run("read_document", "ok", "a", 1),
+            run("edit_slide", "ok", "a", 2),
+            run("edit_slide", "ok", "a", 3),
+            run("create_document", "error", "b", 1),
+            run("create_document", "ok", "c", 1),
+        ];
+        assert_eq!(
+            created_assets_from_tool_runs(&runs),
+            vec![("a".to_string(), 3), ("c".to_string(), 1)]
+        );
     }
 }
