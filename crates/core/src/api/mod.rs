@@ -2,6 +2,7 @@ pub mod auth;
 mod bibliography;
 mod chats;
 mod health;
+mod learning;
 mod literature;
 mod messages;
 mod models;
@@ -129,6 +130,43 @@ pub fn router(state: AppState) -> Router {
         .route("/projects/{id}/zotero/import", post(zotero::import))
         .route("/projects/{id}/bibliography", get(bibliography::get))
         .route("/projects/{id}/bibliography.bib", get(bibliography::bibtex))
+        .route(
+            "/projects/{id}/notes",
+            get(learning::list_notes).post(learning::create_note),
+        )
+        .route(
+            "/notes/{id}",
+            get(learning::get_note)
+                .patch(learning::patch_note)
+                .delete(learning::delete_note),
+        )
+        .route(
+            "/projects/{id}/cards",
+            get(learning::list_cards).post(learning::create_card),
+        )
+        .route(
+            "/cards/{id}",
+            get(learning::get_card)
+                .patch(learning::patch_card)
+                .delete(learning::delete_card),
+        )
+        .route("/projects/{id}/cards/stats", get(learning::card_stats))
+        .route("/cards/{id}/review", post(learning::review_card))
+        .route("/cards/{id}/preview", get(learning::preview_card))
+        .route("/projects/{id}/quizzes", get(learning::list_quizzes))
+        .route(
+            "/quizzes/{id}",
+            get(learning::get_quiz).delete(learning::delete_quiz),
+        )
+        .route(
+            "/projects/{id}/learn/summary",
+            post(learning::generate_summary),
+        )
+        .route(
+            "/projects/{id}/learn/flashcards",
+            post(learning::generate_flashcards),
+        )
+        .route("/projects/{id}/learn/quiz", post(learning::generate_quiz))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

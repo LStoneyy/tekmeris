@@ -5,6 +5,9 @@ use std::time::Instant;
 use crate::harness::modes::ModeSpec;
 use crate::llm::ToolDef;
 
+use super::create_flashcards::CreateFlashcardsTool;
+use super::create_note::CreateNoteTool;
+use super::create_quiz::CreateQuizTool;
 use super::fetch_open_access_pdf::FetchOpenAccessPdfTool;
 use super::literature_search::LiteratureSearchTool;
 use super::search_sources::SearchSourcesTool;
@@ -46,6 +49,9 @@ impl ToolRegistry {
             Arc::new(ZoteroGetItemTool) as Arc<dyn Tool>,
             Arc::new(ZoteroGetPdfTool) as Arc<dyn Tool>,
             Arc::new(ZoteroBibliographyTool) as Arc<dyn Tool>,
+            Arc::new(CreateNoteTool) as Arc<dyn Tool>,
+            Arc::new(CreateFlashcardsTool) as Arc<dyn Tool>,
+            Arc::new(CreateQuizTool) as Arc<dyn Tool>,
         ] {
             tools.insert(tool.spec().name, tool);
         }

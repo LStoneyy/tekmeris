@@ -124,6 +124,9 @@ const LEARN_TOOLS: &[&str] = &[
     "zotero_get_item",
     "zotero_get_pdf",
     "zotero_bibliography",
+    "create_note",
+    "create_flashcards",
+    "create_quiz",
 ];
 const WRITE_TOOLS: &[&str] = &[
     "search_sources",
@@ -273,6 +276,9 @@ mod tests {
                 "zotero_get_item",
                 "zotero_get_pdf",
                 "zotero_bibliography",
+                "create_note",
+                "create_flashcards",
+                "create_quiz",
             ]
         );
         assert_eq!(

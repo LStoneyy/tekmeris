@@ -19,6 +19,11 @@ pub enum ApiError {
     TurnInProgress,
     #[error("{0}")]
     UnprocessableEntity(String),
+    /// An upstream service (here: the LLM provider) failed or returned
+    /// something unusable. Kept distinct from `Internal` so API clients
+    /// can tell "we broke" from "the model/provider broke".
+    #[error("{0}")]
+    BadGateway(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -34,6 +39,7 @@ impl ApiError {
             ApiError::UnprocessableEntity(_) => {
                 ("unprocessable_entity", StatusCode::UNPROCESSABLE_ENTITY)
             }
+            ApiError::BadGateway(_) => ("bad_gateway", StatusCode::BAD_GATEWAY),
             ApiError::Internal(_) => ("internal_error", StatusCode::INTERNAL_SERVER_ERROR),
         }
     }

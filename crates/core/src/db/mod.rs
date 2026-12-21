@@ -1,8 +1,11 @@
+pub mod cards;
 pub mod chats;
 pub mod messages;
 pub mod models;
+pub mod notes;
 pub mod projects;
 pub mod providers;
+pub mod quizzes;
 pub mod settings;
 pub mod sources;
 pub mod tool_runs;

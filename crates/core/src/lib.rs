@@ -4,6 +4,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod harness;
+pub mod learning;
 pub mod literature;
 pub mod llm;
 pub mod retrieval;
