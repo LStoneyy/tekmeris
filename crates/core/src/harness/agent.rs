@@ -22,6 +22,7 @@ use crate::harness::verify::{self, ModelChecker, VerificationReport, VerifyInput
 use crate::llm::probe::ModelCapabilities;
 use crate::llm::{ChatMessage, ChatRequest, LlmProvider, Role, StreamEvent};
 use crate::state::AppState;
+use crate::tools::documents::WRITE_TOOL_NAMES;
 use crate::tools::{Tool, ToolContext, ToolRegistry};
 
 /// How much of a tool's result text is handed to the model. The full
@@ -355,6 +356,12 @@ async fn run_one_tool(
         })
         .await;
 
+    if status == "ok" && WRITE_TOOL_NAMES.contains(&name.as_str()) {
+        if let Some(event) = asset_event_from_data(&data) {
+            let _ = events.send(event).await;
+        }
+    }
+
     ToolRunRecord {
         id,
         tool: name,
@@ -410,6 +417,21 @@ async fn retry_without_tools(
         }
     }
     text
+}
+
+/// Builds the `asset` event a document tool's `data` implies, once the
+/// caller has already established the tool is one of
+/// [`WRITE_TOOL_NAMES`] and the call succeeded. `None` only if `data`
+/// doesn't actually carry the expected shape (defensive; every tool in
+/// that list always produces it on success).
+fn asset_event_from_data(data: &Value) -> Option<AgentEvent> {
+    Some(AgentEvent::Asset {
+        asset_id: data.get("asset_id")?.as_str()?.to_string(),
+        version: data.get("version")?.as_i64()?,
+        kind: data.get("kind")?.as_str()?.to_string(),
+        title: data.get("title")?.as_str()?.to_string(),
+        status: data.get("status")?.as_str()?.to_string(),
+    })
 }
 
 fn is_invalid_arguments(record: &ToolRunRecord) -> bool {

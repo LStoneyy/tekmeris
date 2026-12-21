@@ -16,8 +16,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::api::messages::MessageResponse;
-use crate::api::util::{persist_assistant_message, persist_tool_runs, sse_event, RunningTurnGuard};
-use crate::db::assets as assets_db;
+use crate::api::util::{
+    link_created_assets, persist_assistant_message, persist_tool_runs, sse_event, RunningTurnGuard,
+};
 use crate::db::{chats, messages, models, new_id, projects, providers};
 use crate::error::{ApiError, ApiResult};
 use crate::harness::agent::{AgentEvent, FastModel, TurnStatus};
@@ -172,18 +173,7 @@ async fn persist_and_send_done(
     match persist_assistant_message(pool, chat_id, model_id, outcome).await {
         Ok(message) => {
             persist_tool_runs(pool, &message.id, &outcome.tool_runs).await;
-            for (asset_id, version) in created_assets {
-                if let Err(err) =
-                    assets_db::set_version_message(pool, asset_id, *version, &message.id).await
-                {
-                    tracing::warn!(
-                        error = %err,
-                        asset_id,
-                        version,
-                        "failed to link asset version to its recipe's assistant message"
-                    );
-                }
-            }
+            link_created_assets(pool, created_assets, &message.id).await;
             let mut response = MessageResponse::from(message);
             if let Err(err) =
                 crate::api::messages::attach_assets(pool, std::slice::from_mut(&mut response)).await

@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
-use crate::api::util::{persist_assistant_message, persist_tool_runs, sse_event, RunningTurnGuard};
+use crate::api::util::{
+    created_assets_from_tool_runs, link_created_assets, persist_assistant_message,
+    persist_tool_runs, sse_event, RunningTurnGuard,
+};
 use crate::db::assets as assets_db;
 use crate::db::messages::{self, MessageRecord};
 use crate::db::{chats, models, new_id, projects, providers, tool_runs as tool_runs_db, DbResult};
@@ -564,11 +567,19 @@ pub async fn create(
                 match persist_assistant_message(&pool, &chat_id, &model_id_owned, &outcome).await {
                     Ok(message) => {
                         persist_tool_runs(&pool, &message.id, &outcome.tool_runs).await;
+                        let created_assets = created_assets_from_tool_runs(&outcome.tool_runs);
+                        link_created_assets(&pool, &created_assets, &message.id).await;
+                        let mut response = MessageResponse::from(message);
+                        if let Err(err) =
+                            attach_assets(&pool, std::slice::from_mut(&mut response)).await
+                        {
+                            tracing::warn!(
+                                error = %err,
+                                "failed to attach assets to message response"
+                            );
+                        }
                         let _ = tx
-                            .send(sse_event(
-                                "done",
-                                json!({ "message": MessageResponse::from(message) }),
-                            ))
+                            .send(sse_event("done", json!({ "message": response })))
                             .await;
                     }
                     Err(db_err) => {
@@ -588,11 +599,19 @@ pub async fn create(
                     {
                         Ok(message) => {
                             persist_tool_runs(&pool, &message.id, &outcome.tool_runs).await;
+                            let created_assets = created_assets_from_tool_runs(&outcome.tool_runs);
+                            link_created_assets(&pool, &created_assets, &message.id).await;
+                            let mut response = MessageResponse::from(message);
+                            if let Err(err) =
+                                attach_assets(&pool, std::slice::from_mut(&mut response)).await
+                            {
+                                tracing::warn!(
+                                    error = %err,
+                                    "failed to attach assets to message response"
+                                );
+                            }
                             let _ = tx
-                                .send(sse_event(
-                                    "done",
-                                    json!({ "message": MessageResponse::from(message) }),
-                                ))
+                                .send(sse_event("done", json!({ "message": response })))
                                 .await;
                         }
                         Err(db_err) => {
@@ -616,6 +635,8 @@ pub async fn create(
                         persist_assistant_message(&pool, &chat_id, &model_id_owned, &outcome).await
                     {
                         persist_tool_runs(&pool, &persisted.id, &outcome.tool_runs).await;
+                        let created_assets = created_assets_from_tool_runs(&outcome.tool_runs);
+                        link_created_assets(&pool, &created_assets, &persisted.id).await;
                     }
                 }
                 let _ = tx

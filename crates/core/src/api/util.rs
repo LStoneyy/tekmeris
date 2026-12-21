@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
+use crate::db::assets as assets_db;
 use crate::db::messages::{self, MessageRecord};
 use crate::db::{tool_runs as tool_runs_db, DbResult};
 use crate::harness::agent::{ToolRunRecord, TurnOutcome};
@@ -114,6 +115,46 @@ pub(crate) async fn persist_tool_runs(
             &run.status,
         )
         .await;
+    }
+}
+
+/// Extracts the `(asset_id, version)` pairs of every tool call in
+/// `tool_runs` that created or updated a document asset version (every
+/// `"ok"` result from one of [`crate::tools::documents::WRITE_TOOL_NAMES`],
+/// recognised by the `data` shape they all share), in call order. Lets a
+/// normal chat turn link those versions to its assistant message exactly
+/// the way a recipe already does for the asset(s) it creates itself.
+pub(crate) fn created_assets_from_tool_runs(tool_runs: &[ToolRunRecord]) -> Vec<(String, i64)> {
+    tool_runs
+        .iter()
+        .filter(|r| r.status == "ok")
+        .filter_map(|r| {
+            let asset_id = r.data.get("asset_id")?.as_str()?.to_string();
+            let version = r.data.get("version")?.as_i64()?;
+            Some((asset_id, version))
+        })
+        .collect()
+}
+
+/// Links every `(asset_id, version)` pair to `message_id`, logging
+/// (never failing the caller) on error: the message itself has already
+/// persisted successfully by the time this runs, and a bad link just
+/// means the UI won't show that asset on it.
+pub(crate) async fn link_created_assets(
+    pool: &SqlitePool,
+    created_assets: &[(String, i64)],
+    message_id: &str,
+) {
+    for (asset_id, version) in created_assets {
+        if let Err(err) = assets_db::set_version_message(pool, asset_id, *version, message_id).await
+        {
+            tracing::warn!(
+                error = %err,
+                asset_id,
+                version,
+                "failed to link asset version to its message"
+            );
+        }
     }
 }
 

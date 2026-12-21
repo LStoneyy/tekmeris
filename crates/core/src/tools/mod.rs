@@ -6,6 +6,7 @@
 pub mod create_flashcards;
 pub mod create_note;
 pub mod create_quiz;
+pub mod documents;
 pub mod fetch_open_access_pdf;
 pub mod literature_search;
 pub mod registry;

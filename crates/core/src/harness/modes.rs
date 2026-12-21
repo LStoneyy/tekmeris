@@ -76,7 +76,7 @@ fn write_prompt() -> &'static str {
     static CELL: OnceLock<String> = OnceLock::new();
     prompt_with_rules(
         &CELL,
-        "Du unterstützt beim Schreiben auf Basis der Projektquellen. Formuliere präzise Textvorschläge und belege jede Tatsachenbehauptung, die du übernimmst.",
+        "Du unterstützt beim Schreiben auf Basis der Projektquellen. Formuliere präzise Textvorschläge und belege jede Tatsachenbehauptung, die du übernimmst. Dokumente dieses Projekts bearbeitest du über die Dokumenten-Werkzeuge: Lies ein Dokument zuerst mit read_document, bevor du es änderst, und ändere nur das, worum gebeten wurde. Füge niemals ein ganzes Dokument in deine Antwort ein.",
     )
 }
 
@@ -117,7 +117,19 @@ const RESEARCH_TOOLS: &[&str] = &[
 ];
 const LEGAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
 const INVOICE_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
-const GENERAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
+const GENERAL_TOOLS: &[&str] = &[
+    "search_sources",
+    "web_search",
+    "web_fetch",
+    "list_documents",
+    "read_document",
+    "create_document",
+    "update_document",
+    "replace_in_document",
+    "edit_slide",
+    "add_slide",
+    "remove_slide",
+];
 const LEARN_TOOLS: &[&str] = &[
     "search_sources",
     "zotero_search",
@@ -127,6 +139,11 @@ const LEARN_TOOLS: &[&str] = &[
     "create_note",
     "create_flashcards",
     "create_quiz",
+    "list_documents",
+    "read_document",
+    "edit_slide",
+    "add_slide",
+    "remove_slide",
 ];
 const WRITE_TOOLS: &[&str] = &[
     "search_sources",
@@ -134,8 +151,15 @@ const WRITE_TOOLS: &[&str] = &[
     "zotero_get_item",
     "zotero_get_pdf",
     "zotero_bibliography",
+    "list_documents",
+    "read_document",
+    "create_document",
+    "update_document",
+    "replace_in_document",
+    "edit_slide",
+    "add_slide",
+    "remove_slide",
 ];
-
 /// Looks up the fixed spec for `mode`. Mode specs are static data, not
 /// user-configurable, so this never fails.
 pub fn spec(mode: Mode) -> ModeSpec {
@@ -266,7 +290,19 @@ mod tests {
         );
         assert_eq!(
             spec(Mode::General).tools,
-            &["search_sources", "web_search", "web_fetch"]
+            &[
+                "search_sources",
+                "web_search",
+                "web_fetch",
+                "list_documents",
+                "read_document",
+                "create_document",
+                "update_document",
+                "replace_in_document",
+                "edit_slide",
+                "add_slide",
+                "remove_slide",
+            ]
         );
         assert_eq!(
             spec(Mode::Learn).tools,
@@ -279,6 +315,11 @@ mod tests {
                 "create_note",
                 "create_flashcards",
                 "create_quiz",
+                "list_documents",
+                "read_document",
+                "edit_slide",
+                "add_slide",
+                "remove_slide",
             ]
         );
         assert_eq!(
@@ -289,6 +330,14 @@ mod tests {
                 "zotero_get_item",
                 "zotero_get_pdf",
                 "zotero_bibliography",
+                "list_documents",
+                "read_document",
+                "create_document",
+                "update_document",
+                "replace_in_document",
+                "edit_slide",
+                "add_slide",
+                "remove_slide",
             ]
         );
     }

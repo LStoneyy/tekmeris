@@ -8,6 +8,10 @@ use crate::llm::ToolDef;
 use super::create_flashcards::CreateFlashcardsTool;
 use super::create_note::CreateNoteTool;
 use super::create_quiz::CreateQuizTool;
+use super::documents::{
+    AddSlideTool, CreateDocumentTool, EditSlideTool, ListDocumentsTool, ReadDocumentTool,
+    RemoveSlideTool, ReplaceInDocumentTool, UpdateDocumentTool,
+};
 use super::fetch_open_access_pdf::FetchOpenAccessPdfTool;
 use super::literature_search::LiteratureSearchTool;
 use super::search_sources::SearchSourcesTool;
@@ -52,6 +56,14 @@ impl ToolRegistry {
             Arc::new(CreateNoteTool) as Arc<dyn Tool>,
             Arc::new(CreateFlashcardsTool) as Arc<dyn Tool>,
             Arc::new(CreateQuizTool) as Arc<dyn Tool>,
+            Arc::new(ListDocumentsTool) as Arc<dyn Tool>,
+            Arc::new(ReadDocumentTool) as Arc<dyn Tool>,
+            Arc::new(CreateDocumentTool) as Arc<dyn Tool>,
+            Arc::new(UpdateDocumentTool) as Arc<dyn Tool>,
+            Arc::new(ReplaceInDocumentTool) as Arc<dyn Tool>,
+            Arc::new(EditSlideTool) as Arc<dyn Tool>,
+            Arc::new(AddSlideTool) as Arc<dyn Tool>,
+            Arc::new(RemoveSlideTool) as Arc<dyn Tool>,
         ] {
             tools.insert(tool.spec().name, tool);
         }
