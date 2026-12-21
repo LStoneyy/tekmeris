@@ -1,9 +1,16 @@
 <script lang="ts">
 	import { appStore } from '#lib/stores/app.svelte.ts';
 	import type { WorkspaceStore } from '#lib/stores/workspace.svelte.ts';
-	import { messageCitations, messageToolRuns, messageVerification } from '#lib/chat/chat-state.ts';
+	import {
+		messageCitations,
+		messageToolRuns,
+		messageVerification,
+		recipeProgress
+	} from '#lib/chat/chat-state.ts';
+	import { recipeStepLabel, recipeSummaryLabel } from '#lib/literature/literature-logic.ts';
 	import { chatTitle, modeLabel } from '#lib/util/format.ts';
 	import { resolve } from '$app/paths';
+	import type { LiteratureReviewInput } from '#lib/api/types.ts';
 	import MessageBubble from './MessageBubble.svelte';
 	import Composer from './Composer.svelte';
 
@@ -11,16 +18,55 @@
 
 	let {
 		workspace,
-		oncite = () => {}
-	}: { workspace: WorkspaceStore; oncite?: (payload: CitePayload) => void } = $props();
+		oncite = () => {},
+		onrecipeimported = () => {}
+	}: {
+		workspace: WorkspaceStore;
+		oncite?: (payload: CitePayload) => void;
+		onrecipeimported?: () => void;
+	} = $props();
 
 	const PHASE_LABELS: Record<string, string> = {
 		thinking: 'denkt nach …',
 		searching: 'durchsucht Quellen …',
 		answering: 'schreibt …',
 		summarizing: 'fasst Verlauf zusammen …',
-		verifying: 'prüft Belege …'
+		verifying: 'prüft Belege …',
+		recipe: 'führt die Literaturrecherche aus …'
 	};
+
+	const STEP_STATUS_ICON: Record<string, string> = {
+		running: '●',
+		done: '✓',
+		failed: '⚠',
+		skipped: '–'
+	};
+
+	const STEP_STATUS_CLASS: Record<string, string> = {
+		running: 'text-foreground animate-pulse',
+		done: 'text-foreground',
+		failed: 'text-warning',
+		skipped: 'text-muted-foreground'
+	};
+
+	let lastImportStatus: string | null = null;
+	let hadRecipeSteps = false;
+
+	$effect(() => {
+		const pending = workspace.chat.pending;
+		if (pending) {
+			hadRecipeSteps = pending.recipeSteps.length > 0;
+			const importStep = pending.recipeSteps.find((step) => step.step === 'import');
+			if (importStep?.status === 'done' && lastImportStatus !== 'done') {
+				onrecipeimported();
+			}
+			lastImportStatus = importStep?.status ?? null;
+		} else if (hadRecipeSteps) {
+			hadRecipeSteps = false;
+			lastImportStatus = null;
+			onrecipeimported();
+		}
+	});
 
 	let scrollEl: HTMLDivElement | undefined = $state();
 	let userScrolledUp = $state(false);
@@ -78,6 +124,10 @@
 	function handleStop(): void {
 		workspace.stop();
 	}
+
+	async function handleRecipe(input: LiteratureReviewInput): Promise<void> {
+		await workspace.runLiteratureReview(input);
+	}
 </script>
 
 <div class="flex h-full flex-col">
@@ -132,6 +182,34 @@
 					/>
 				{/each}
 				{#if workspace.chat.pending}
+					{#if workspace.chat.pending.recipeSteps.length > 0}
+						{@const progress = recipeProgress(workspace.chat.pending)}
+						<div
+							class="rounded-md border border-border p-3"
+							data-testid="recipe-steps"
+							role="status"
+						>
+							{#if progress.total > 0 && progress.done === progress.total}
+								<p class="text-sm text-muted-foreground">
+									{recipeSummaryLabel(progress.total)}
+								</p>
+							{:else}
+								<ul class="space-y-1.5">
+									{#each workspace.chat.pending.recipeSteps as step (step.step)}
+										<li class="text-sm" data-testid="recipe-step" data-status={step.status}>
+											<span class={STEP_STATUS_CLASS[step.status]} aria-hidden="true">
+												{STEP_STATUS_ICON[step.status]}
+											</span>
+											{recipeStepLabel(step.step)}
+											{#if step.detail}
+												<span class="block pl-4 text-xs text-muted-foreground">{step.detail}</span>
+											{/if}
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
+					{/if}
 					<MessageBubble
 						role="assistant"
 						content={workspace.chat.pending.content}
@@ -143,9 +221,11 @@
 						verification={workspace.chat.pending.verification}
 						{oncite}
 					/>
-					<p class="text-xs text-muted-foreground" data-testid="chat-phase">
-						{PHASE_LABELS[workspace.chat.pending.phase]}
-					</p>
+					{#if workspace.chat.pending.recipeSteps.length === 0}
+						<p class="text-xs text-muted-foreground" data-testid="chat-phase">
+							{PHASE_LABELS[workspace.chat.pending.phase]}
+						</p>
+					{/if}
 				{/if}
 			</div>
 			{#if userScrolledUp}
@@ -177,6 +257,12 @@
 			</div>
 		{/if}
 
-		<Composer sending={workspace.sending} onsend={handleSend} onstop={handleStop} />
+		<Composer
+			sending={workspace.sending}
+			mode={currentProject?.mode}
+			onsend={handleSend}
+			onstop={handleStop}
+			onrecipe={handleRecipe}
+		/>
 	{/if}
 </div>

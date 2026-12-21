@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import type { LitAuthor, LitHit, ProviderError } from '../api/types';
 
 function authorName(author: LitAuthor): string | null {
@@ -120,6 +121,20 @@ export function citationStyleLabel(style: string): string {
 
 const MIN_TOPIC_LENGTH = 3;
 const MAX_TOPIC_LENGTH = 300;
+
+// Collapses the step list into the one-line summary shown once a
+// literature-review recipe has finished streaming, e.g. "8 Schritte
+// abgeschlossen".
+export function recipeSummaryLabel(total: number): string {
+	return total === 1 ? '1 Schritt abgeschlossen' : `${total} Schritte abgeschlossen`;
+}
+
+// The backend only ever emits <i> tags in bibliography HTML and escapes
+// everything else, but entries still pass through this before being
+// rendered so a provider quirk can never inject markup.
+export function sanitizeBibliographyHtml(html: string): string {
+	return DOMPurify.sanitize(html, { ALLOWED_TAGS: ['i', 'em'], ALLOWED_ATTR: [] });
+}
 
 export function validateTopic(topic: string): string | null {
 	const trimmed = topic.trim();

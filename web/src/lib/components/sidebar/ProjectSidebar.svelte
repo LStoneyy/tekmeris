@@ -10,6 +10,7 @@
 	import Select from '#lib/components/ui/Select.svelte';
 	import Dialog from '#lib/components/ui/Dialog.svelte';
 	import type { Chat, ProjectMode } from '#lib/api/types.ts';
+	import { citationStyleLabel, citationStyles } from '#lib/literature/literature-logic.ts';
 
 	let { workspace }: { workspace: WorkspaceStore } = $props();
 
@@ -113,6 +114,7 @@
 	let settingsOpen = $state(false);
 	let settingsName = $state('');
 	let settingsMode: ProjectMode = $state('general');
+	let settingsCitationStyle = $state('apa');
 	let settingsMainModelId = $state('');
 	let settingsFastModelId = $state('');
 	let settingsError: string | null = $state(null);
@@ -127,6 +129,7 @@
 		}
 		settingsName = currentProject.name;
 		settingsMode = currentProject.mode;
+		settingsCitationStyle = currentProject.citation_style;
 		settingsMainModelId = currentProject.main_model_id ?? '';
 		settingsFastModelId = currentProject.fast_model_id ?? '';
 		settingsError = null;
@@ -143,6 +146,7 @@
 			await workspace.updateProject({
 				name: settingsName.trim(),
 				mode: settingsMode,
+				citation_style: settingsCitationStyle,
 				main_model_id: settingsMainModelId.length > 0 ? settingsMainModelId : null,
 				fast_model_id: settingsFastModelId.length > 0 ? settingsFastModelId : null
 			});
@@ -322,6 +326,21 @@
 			>
 				{#each modes as mode (mode)}
 					<option value={mode}>{modeLabel(mode)}</option>
+				{/each}
+			</Select>
+		</div>
+		<div>
+			<Label for="project-citation-style">Zitierstil</Label>
+			<Select
+				id="project-citation-style"
+				data-testid="project-citation-style"
+				value={settingsCitationStyle}
+				onchange={(event: Event) => {
+					settingsCitationStyle = (event.target as HTMLSelectElement).value;
+				}}
+			>
+				{#each citationStyles as style (style)}
+					<option value={style}>{citationStyleLabel(style)}</option>
 				{/each}
 			</Select>
 		</div>

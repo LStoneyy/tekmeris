@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { cn } from '#lib/utils.ts';
 	import type { Snippet } from 'svelte';
+	import type { HTMLDialogAttributes } from 'svelte/elements';
 
 	let {
 		open = $bindable(false),
 		title,
 		children,
 		footer,
-		class: className = ''
-	}: {
+		class: className = '',
+		...rest
+	}: Omit<HTMLDialogAttributes, 'class'> & {
 		open?: boolean;
 		title: string;
 		children?: Snippet;
@@ -48,6 +50,7 @@
 		'w-full max-w-md rounded-md border border-border bg-background p-6 text-foreground backdrop:bg-foreground/30',
 		className
 	)}
+	{...rest}
 >
 	<h2 class="mb-4 text-base font-semibold">{title}</h2>
 	{#if children}{@render children()}{/if}

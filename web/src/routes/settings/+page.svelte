@@ -18,16 +18,19 @@
 		putSetting,
 		testSearchSettings,
 		getRetrievalStatus,
-		reindexRetrieval
+		reindexRetrieval,
+		getZoteroStatus
 	} from '#lib/api/client.ts';
 	import type {
 		Model,
 		Provider,
 		ProviderKind,
 		RemoteModel,
-		RetrievalStatus
+		RetrievalStatus,
+		ZoteroStatus
 	} from '#lib/api/types.ts';
 	import type { ThemePref } from '#lib/theme/theme.ts';
+	import { providerLabel } from '#lib/literature/literature-logic.ts';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Input from '#lib/components/ui/Input.svelte';
 	import Label from '#lib/components/ui/Label.svelte';
@@ -36,6 +39,9 @@
 
 	const SECRET_PLACEHOLDER = '***';
 	type SearchBackend = 'none' | 'searxng' | 'brave';
+	type ZoteroMode = 'none' | 'local' | 'web';
+
+	const LITERATURE_PROVIDER_IDS = ['openalex', 'crossref', 'semantic_scholar'] as const;
 
 	let searchBackend: SearchBackend = $state('none');
 	let searxngUrl = $state('');
@@ -54,6 +60,21 @@
 	let reindexing = $state(false);
 	let settingsError: string | null = $state(null);
 
+	let zoteroMode: ZoteroMode = $state('none');
+	let zoteroLocalUrl = $state('');
+	let zoteroUserId = $state('');
+	let zoteroWebApiKey = $state('');
+	let zoteroWebApiKeyStored = $state(false);
+	let zoteroTestResult: ZoteroStatus | null = $state(null);
+	let zoteroTesting = $state(false);
+
+	let contactEmail = $state('');
+	let literatureProviders: Record<string, boolean> = $state({
+		openalex: true,
+		crossref: true,
+		semantic_scholar: true
+	});
+
 	async function loadSettings(): Promise<void> {
 		try {
 			const settings = await getSettings();
@@ -66,6 +87,31 @@
 			braveApiKey = '';
 			doclingUrl = typeof settings['docling.url'] === 'string' ? settings['docling.url'] : '';
 			verificationEnabled = settings['verification.enabled'] !== false;
+
+			const mode = settings['zotero.mode'];
+			zoteroMode = mode === 'local' || mode === 'web' ? mode : 'none';
+			zoteroLocalUrl =
+				typeof settings['zotero.local_url'] === 'string' ? settings['zotero.local_url'] : '';
+			zoteroUserId =
+				typeof settings['zotero.user_id'] === 'string' ? settings['zotero.user_id'] : '';
+			zoteroWebApiKeyStored = settings['zotero.web_api_key'] === SECRET_PLACEHOLDER;
+			zoteroWebApiKey = '';
+
+			contactEmail =
+				typeof settings['literature.contact_email'] === 'string'
+					? settings['literature.contact_email']
+					: '';
+			const providersRaw = settings['literature.providers'];
+			const providersList =
+				typeof providersRaw === 'string' && providersRaw.trim().length > 0
+					? providersRaw.split(',').map((id) => id.trim())
+					: [];
+			literatureProviders = Object.fromEntries(
+				LITERATURE_PROVIDER_IDS.map((id) => [
+					id,
+					providersList.length === 0 || providersList.includes(id)
+				])
+			);
 		} catch (error) {
 			settingsError =
 				error instanceof ApiError ? error.message : 'Einstellungen konnten nicht geladen werden.';
@@ -130,6 +176,54 @@
 		} finally {
 			reindexing = false;
 		}
+	}
+
+	async function handleZoteroModeChange(value: string): Promise<void> {
+		zoteroMode = value as ZoteroMode;
+		zoteroTestResult = null;
+		await putSetting('zotero.mode', zoteroMode);
+	}
+
+	async function handleZoteroLocalUrlChange(): Promise<void> {
+		await putSetting('zotero.local_url', zoteroLocalUrl);
+	}
+
+	async function handleZoteroUserIdChange(): Promise<void> {
+		await putSetting('zotero.user_id', zoteroUserId);
+	}
+
+	async function handleZoteroWebApiKeyChange(): Promise<void> {
+		if (zoteroWebApiKey.trim().length === 0 || zoteroWebApiKey === SECRET_PLACEHOLDER) {
+			return;
+		}
+		await putSetting('zotero.web_api_key', zoteroWebApiKey);
+		zoteroWebApiKeyStored = true;
+		zoteroWebApiKey = '';
+	}
+
+	async function handleZoteroTest(): Promise<void> {
+		zoteroTesting = true;
+		zoteroTestResult = null;
+		try {
+			zoteroTestResult = await getZoteroStatus();
+		} catch {
+			zoteroTestResult = null;
+		} finally {
+			zoteroTesting = false;
+		}
+	}
+
+	async function handleContactEmailChange(): Promise<void> {
+		await putSetting('literature.contact_email', contactEmail);
+	}
+
+	async function handleLiteratureProviderToggle(id: string): Promise<void> {
+		literatureProviders = { ...literatureProviders, [id]: !literatureProviders[id] };
+		const allChecked = LITERATURE_PROVIDER_IDS.every((p) => literatureProviders[p]);
+		const value = allChecked
+			? ''
+			: LITERATURE_PROVIDER_IDS.filter((p) => literatureProviders[p]).join(',');
+		await putSetting('literature.providers', value);
 	}
 
 	// Anbieter: Formular für neuen Anbieter
@@ -523,6 +617,100 @@
 			<input type="checkbox" checked={verificationEnabled} onchange={handleVerificationToggle} />
 			Belege prüfen
 		</label>
+	</section>
+
+	<section class="space-y-3" data-testid="settings-zotero">
+		<h2 class="text-base font-semibold">Zotero</h2>
+		<p class="text-sm text-muted-foreground">
+			Zotero muss unter Einstellungen → Erweitert → „Anderen Programmen erlauben, mit Zotero zu
+			kommunizieren“ erreichbar sein, damit die lokale Verbindung funktioniert.
+		</p>
+		<div>
+			<Label for="zotero-mode">Modus</Label>
+			<Select
+				id="zotero-mode"
+				value={zoteroMode}
+				onchange={(e: Event) => handleZoteroModeChange((e.target as HTMLSelectElement).value)}
+			>
+				<option value="none">Keine</option>
+				<option value="local">Lokal</option>
+				<option value="web">Web</option>
+			</Select>
+		</div>
+
+		{#if zoteroMode === 'local'}
+			<div>
+				<Label for="zotero-local-url">Lokale Adresse</Label>
+				<Input
+					id="zotero-local-url"
+					bind:value={zoteroLocalUrl}
+					onchange={handleZoteroLocalUrlChange}
+					placeholder="http://127.0.0.1:23119"
+				/>
+			</div>
+		{/if}
+
+		{#if zoteroMode === 'web'}
+			<div>
+				<Label for="zotero-user-id">Benutzer-ID</Label>
+				<Input id="zotero-user-id" bind:value={zoteroUserId} onchange={handleZoteroUserIdChange} />
+			</div>
+			<div>
+				<Label for="zotero-api-key">API-Schlüssel</Label>
+				<Input
+					id="zotero-api-key"
+					type="password"
+					bind:value={zoteroWebApiKey}
+					onchange={handleZoteroWebApiKeyChange}
+					placeholder={zoteroWebApiKeyStored ? 'hinterlegt' : ''}
+				/>
+			</div>
+		{/if}
+
+		{#if zoteroMode !== 'none'}
+			<Button variant="secondary" onclick={handleZoteroTest} disabled={zoteroTesting}>
+				Verbindung testen
+			</Button>
+			{#if zoteroTestResult}
+				<p
+					class={zoteroTestResult.reachable ? 'text-sm text-foreground' : 'text-sm text-warning'}
+					role="status"
+				>
+					{zoteroTestResult.message ??
+						(zoteroTestResult.reachable ? 'Erreichbar.' : 'Nicht erreichbar.')}
+				</p>
+			{/if}
+		{/if}
+	</section>
+
+	<section class="space-y-3" data-testid="settings-literature">
+		<h2 class="text-base font-semibold">Literaturdienste</h2>
+		<div>
+			<Label for="literature-contact-email">Kontakt-E-Mail</Label>
+			<Input
+				id="literature-contact-email"
+				type="email"
+				bind:value={contactEmail}
+				onchange={handleContactEmailChange}
+				placeholder="name@beispiel.org"
+			/>
+			<p class="mt-1 text-sm text-muted-foreground">
+				Wird nur bei Angabe an OpenAlex, Crossref und Unpaywall übermittelt. Unpaywall nutzt sie, um
+				freie PDF-Fassungen zu finden – ohne Adresse liefert Unpaywall keine Ergebnisse.
+			</p>
+		</div>
+		<div class="flex flex-wrap gap-3 text-sm">
+			{#each LITERATURE_PROVIDER_IDS as id (id)}
+				<label class="flex items-center gap-1.5">
+					<input
+						type="checkbox"
+						checked={literatureProviders[id]}
+						onchange={() => handleLiteratureProviderToggle(id)}
+					/>
+					{providerLabel(id)}
+				</label>
+			{/each}
+		</div>
 	</section>
 </div>
 

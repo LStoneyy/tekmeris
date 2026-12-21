@@ -11,6 +11,7 @@
 		sources,
 		preview,
 		notes,
+		literature,
 		rightOpen = $bindable(true),
 		activeTab = $bindable('sources')
 	}: {
@@ -19,6 +20,7 @@
 		sources?: Snippet;
 		preview?: Snippet;
 		notes?: Snippet;
+		literature?: Snippet;
 		rightOpen?: boolean;
 		activeTab?: string;
 	} = $props();
@@ -26,7 +28,8 @@
 	const rightTabs = [
 		{ value: 'sources', label: 'Quellen' },
 		{ value: 'preview', label: 'Vorschau' },
-		{ value: 'notes', label: 'Notizen' }
+		{ value: 'notes', label: 'Notizen' },
+		{ value: 'literature', label: 'Literatur' }
 	];
 
 	let isNarrow = $state(false);
@@ -153,6 +156,12 @@
 						{@render notes()}
 					{:else}
 						<p class="text-sm text-muted-foreground">Noch keine Notizen.</p>
+					{/if}
+				{:else if activeTab === 'literature'}
+					{#if literature}
+						{@render literature()}
+					{:else}
+						<p class="text-sm text-muted-foreground">Kein Literaturverzeichnis verfügbar.</p>
 					{/if}
 				{/if}
 			</div>

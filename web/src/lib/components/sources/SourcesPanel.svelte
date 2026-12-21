@@ -14,8 +14,11 @@
 	import Input from '#lib/components/ui/Input.svelte';
 	import Dialog from '#lib/components/ui/Dialog.svelte';
 	import PassageViewer from './PassageViewer.svelte';
+	import LiteratureDialog from '#lib/components/literature/LiteratureDialog.svelte';
 
-	let { store }: { store: SourcesStore } = $props();
+	let { store, projectId }: { store: SourcesStore; projectId: string | null } = $props();
+
+	let literatureOpen = $state(false);
 
 	let fileInput: HTMLInputElement | undefined = $state();
 	let dragOver = $state(false);
@@ -144,6 +147,15 @@
 		<h2 class="text-sm font-semibold">
 			Quellen <span class="text-muted-foreground">({store.sources.length})</span>
 		</h2>
+		{#if projectId}
+			<Button
+				variant="secondary"
+				onclick={() => (literatureOpen = true)}
+				data-testid="literature-open"
+			>
+				Literatur suchen
+			</Button>
+		{/if}
 	</div>
 
 	<div class="flex flex-wrap gap-2">
@@ -297,3 +309,11 @@
 		<Button variant="danger" onclick={handleDelete}>Löschen</Button>
 	{/snippet}
 </Dialog>
+
+{#if projectId}
+	<LiteratureDialog
+		bind:open={literatureOpen}
+		{projectId}
+		onimported={() => void store.refresh()}
+	/>
+{/if}

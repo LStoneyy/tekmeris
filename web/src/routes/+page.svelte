@@ -10,6 +10,7 @@
 	import ProjectSidebar from '#lib/components/sidebar/ProjectSidebar.svelte';
 	import ChatView from '#lib/components/chat/ChatView.svelte';
 	import SourcesPanel from '#lib/components/sources/SourcesPanel.svelte';
+	import BibliographyPanel from '#lib/components/literature/BibliographyPanel.svelte';
 
 	const workspace = new WorkspaceStore();
 	const sourcesStore = new SourcesStore();
@@ -100,8 +101,17 @@
 		{workspace}
 		oncite={(payload: { chunkId: string; label: string; quote: string | null }) =>
 			sourcesStore.openChunk(payload.chunkId, payload)}
+		onrecipeimported={() => void sourcesStore.refresh()}
 	/>
 	{#snippet sources()}
-		<SourcesPanel store={sourcesStore} />
+		<SourcesPanel store={sourcesStore} projectId={workspace.projectId} />
+	{/snippet}
+	{#snippet literature()}
+		<BibliographyPanel
+			projectId={workspace.projectId}
+			defaultStyle={appStore.projects.find((project) => project.id === workspace.projectId)
+				?.citation_style ?? 'apa'}
+			sources={sourcesStore.sources}
+		/>
 	{/snippet}
 </AppShell>

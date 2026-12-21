@@ -1,3 +1,5 @@
+// sanitizeBibliographyHtml below needs DOMPurify to see a real DOM.
+// @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import {
 	formatAuthors,
@@ -6,6 +8,8 @@ import {
 	providerLabel,
 	providerErrorSummary,
 	recipeStepLabel,
+	recipeSummaryLabel,
+	sanitizeBibliographyHtml,
 	citationStyleLabel,
 	citationStyles,
 	validateTopic
@@ -169,6 +173,28 @@ describe('recipeStepLabel', () => {
 
 	it('falls back to the raw id for an unknown step', () => {
 		expect(recipeStepLabel('mystery')).toBe('mystery');
+	});
+});
+
+describe('recipeSummaryLabel', () => {
+	it('summarises the finished step count', () => {
+		expect(recipeSummaryLabel(8)).toBe('8 Schritte abgeschlossen');
+	});
+
+	it('handles a single step in the singular', () => {
+		expect(recipeSummaryLabel(1)).toBe('1 Schritt abgeschlossen');
+	});
+});
+
+describe('sanitizeBibliographyHtml', () => {
+	it('keeps italics', () => {
+		expect(sanitizeBibliographyHtml('Müller, A. (2020). <i>Die Stadt</i>.')).toBe(
+			'Müller, A. (2020). <i>Die Stadt</i>.'
+		);
+	});
+
+	it('strips any other markup a provider might sneak in', () => {
+		expect(sanitizeBibliographyHtml('<script>alert(1)</script><b>Titel</b>')).toBe('Titel');
 	});
 });
 

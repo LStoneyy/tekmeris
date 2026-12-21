@@ -19,7 +19,7 @@ export type ViewerState = {
 	quote: string | null;
 };
 
-export type SourcesTab = 'sources' | 'preview' | 'notes';
+export type SourcesTab = 'sources' | 'preview' | 'notes' | 'literature';
 
 const POLL_INTERVAL_MS = 2000;
 
