@@ -3,6 +3,8 @@
 //! [`ToolContext`] with everything it needs (state, project/chat scope,
 //! the chat's citation registry) instead of reaching for globals.
 
+pub mod fetch_open_access_pdf;
+pub mod literature_search;
 pub mod registry;
 pub mod search_sources;
 pub mod web_fetch;

@@ -6,6 +6,7 @@ use sqlx::SqlitePool;
 use tokio_util::sync::CancellationToken;
 
 use crate::db::providers::ProviderRecord;
+use crate::literature::LiteratureBaseUrls;
 use crate::llm::{LlmProvider, OllamaProvider, OpenAiCompatProvider};
 use crate::retrieval::{Embedder, Reranker};
 use crate::sources::{ChunkIndexer, DocumentIngestor};
@@ -44,6 +45,9 @@ pub struct AppState {
     /// looking `search.backend` up in the `settings` table. `None`
     /// outside tests.
     pub search_override: Option<Arc<dyn SearchProvider>>,
+    /// Test-only override for the literature provider/Unpaywall base
+    /// URLs, used instead of the real services. `None` outside tests.
+    pub literature_override: Option<LiteratureBaseUrls>,
     /// Every tool the agent loop can hand to the model.
     pub tools: Arc<ToolRegistry>,
     /// The agent turn currently running for a chat, keyed by chat id, so

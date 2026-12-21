@@ -104,7 +104,13 @@ fn general_prompt() -> &'static str {
     )
 }
 
-const RESEARCH_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
+const RESEARCH_TOOLS: &[&str] = &[
+    "search_sources",
+    "web_search",
+    "web_fetch",
+    "literature_search",
+    "fetch_open_access_pdf",
+];
 const LEGAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
 const INVOICE_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
 const GENERAL_TOOLS: &[&str] = &["search_sources", "web_search", "web_fetch"];
@@ -223,7 +229,13 @@ mod tests {
     fn tool_lists_match_the_design() {
         assert_eq!(
             spec(Mode::Research).tools,
-            &["search_sources", "web_search", "web_fetch"]
+            &[
+                "search_sources",
+                "web_search",
+                "web_fetch",
+                "literature_search",
+                "fetch_open_access_pdf"
+            ]
         );
         assert_eq!(
             spec(Mode::Legal).tools,

@@ -1,6 +1,7 @@
 pub mod auth;
 mod chats;
 mod health;
+mod literature;
 mod messages;
 mod models;
 mod projects;
@@ -113,6 +114,8 @@ pub fn router(state: AppState) -> Router {
         .route("/sources/{id}/reingest", post(sources::reingest))
         .route("/projects/{id}/web-search", post(web::web_search))
         .route("/projects/{id}/sources/web", post(web::create_web_source))
+        .route("/literature/search", post(literature::search))
+        .route("/projects/{id}/literature/import", post(literature::import))
         .route("/sources/{id}/chunks", get(sources::list_chunks))
         .route("/sources/{id}/file", get(sources::file))
         .route("/chunks/{id}", get(sources::get_chunk))

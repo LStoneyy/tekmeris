@@ -155,6 +155,56 @@ pub async fn find_web_source_by_url(
     row.map(from_row).transpose().map_err(DbError::from)
 }
 
+/// Finds a source in `project_id` with this exact (already normalised)
+/// DOI, so importing the same literature hit twice returns the existing
+/// source instead of creating a duplicate.
+pub async fn find_source_by_doi(
+    pool: &SqlitePool,
+    project_id: &str,
+    doi: &str,
+) -> DbResult<Option<SourceRecord>> {
+    let row = sqlx::query("SELECT * FROM sources WHERE project_id = ?1 AND doi = ?2 LIMIT 1")
+        .bind(project_id)
+        .bind(doi)
+        .fetch_optional(pool)
+        .await?;
+    row.map(from_row).transpose().map_err(DbError::from)
+}
+
+/// Creates a source with its bibliographic fields already filled in, for
+/// literature imports (uploads/web saves fill those in later via
+/// `update`). `authors` is the already-serialised JSON array.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_bibliographic(
+    pool: &SqlitePool,
+    project_id: &str,
+    kind: &str,
+    title: &str,
+    authors: Option<&str>,
+    year: Option<i64>,
+    doi: Option<&str>,
+    url: Option<&str>,
+) -> DbResult<SourceRecord> {
+    let id = new_id();
+    let created_at = now_rfc3339();
+    sqlx::query(
+        "INSERT INTO sources (id, project_id, kind, title, authors, year, doi, url, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9)",
+    )
+    .bind(&id)
+    .bind(project_id)
+    .bind(kind)
+    .bind(title)
+    .bind(authors)
+    .bind(year)
+    .bind(doi)
+    .bind(url)
+    .bind(&created_at)
+    .execute(pool)
+    .await?;
+    get(pool, &id).await
+}
+
 pub async fn set_fetched_at(pool: &SqlitePool, id: &str, fetched_at: &str) -> DbResult<()> {
     sqlx::query("UPDATE sources SET fetched_at = ?1 WHERE id = ?2")
         .bind(fetched_at)

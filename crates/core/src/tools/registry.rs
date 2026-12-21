@@ -5,6 +5,8 @@ use std::time::Instant;
 use crate::harness::modes::ModeSpec;
 use crate::llm::ToolDef;
 
+use super::fetch_open_access_pdf::FetchOpenAccessPdfTool;
+use super::literature_search::LiteratureSearchTool;
 use super::search_sources::SearchSourcesTool;
 use super::web_fetch::WebFetchTool;
 use super::web_search::WebSearchTool;
@@ -34,6 +36,8 @@ impl ToolRegistry {
             Arc::new(SearchSourcesTool) as Arc<dyn Tool>,
             Arc::new(WebSearchTool) as Arc<dyn Tool>,
             Arc::new(WebFetchTool) as Arc<dyn Tool>,
+            Arc::new(LiteratureSearchTool) as Arc<dyn Tool>,
+            Arc::new(FetchOpenAccessPdfTool) as Arc<dyn Tool>,
         ] {
             tools.insert(tool.spec().name, tool);
         }
@@ -207,7 +211,16 @@ mod tests {
         let spec = modes::spec(Mode::Research);
         let tools = registry.for_mode(&spec);
         let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
-        assert_eq!(names, vec!["search_sources", "web_search", "web_fetch"]);
+        assert_eq!(
+            names,
+            vec![
+                "search_sources",
+                "web_search",
+                "web_fetch",
+                "literature_search",
+                "fetch_open_access_pdf",
+            ]
+        );
     }
 
     #[test]
