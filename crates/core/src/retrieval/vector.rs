@@ -127,6 +127,11 @@ pub async fn delete_vectors(pool: &SqlitePool, rowids: &[i64]) -> anyhow::Result
     if rowids.is_empty() {
         return Ok(());
     }
+    // No vector table yet (no embedding has ever been written): nothing
+    // to delete.
+    if !table_exists(pool).await? {
+        return Ok(());
+    }
     let mut qb = sqlx::QueryBuilder::new(format!("DELETE FROM {VEC_TABLE} WHERE chunk_rowid IN ("));
     let mut sep = qb.separated(", ");
     for rowid in rowids {
@@ -183,6 +188,15 @@ pub async fn knn_search(
         .collect()
 }
 
+async fn table_exists(pool: &SqlitePool) -> anyhow::Result<bool> {
+    let found: Option<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE name = ?1")
+            .bind(VEC_TABLE)
+            .fetch_optional(pool)
+            .await?;
+    Ok(found.is_some())
+}
+
 /// Total number of vectors currently indexed, 0 if the table is absent.
 pub async fn vector_count(pool: &SqlitePool) -> anyhow::Result<i64> {
     let result: Result<i64, sqlx::Error> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -196,6 +210,13 @@ pub async fn vector_count(pool: &SqlitePool) -> anyhow::Result<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn deleting_vectors_without_a_vector_table_is_a_no_op() {
+        ensure_vec_extension_registered();
+        let pool = crate::db::init_test_pool().await;
+        delete_vectors(&pool, &[1, 2, 3]).await.unwrap();
+    }
     use crate::db::init_test_pool;
     use crate::retrieval::mock::HashEmbedder;
 
