@@ -79,6 +79,14 @@ pub struct RetrievalStatusResponse {
     /// is temporarily running FTS-only / without reranking instead of
     /// looking like it found nothing.
     pub loading: bool,
+    /// How embedding is configured: `off`, `remote` (an OpenAI-compatible
+    /// `/embeddings` endpoint), or `local` (bundled ONNX models).
+    pub mode: String,
+    /// Whether `mode` has enough settings to actually be attempted (a
+    /// model and a reachable base URL, or the local-models equivalent).
+    /// Settings-only, never implies the service has actually answered
+    /// yet - see `embedder.ready` for that.
+    pub configured: bool,
 }
 
 /// `GET /retrieval/status`
@@ -94,6 +102,11 @@ pub async fn status(State(state): State<AppState>) -> ApiResult<Json<RetrievalSt
     let embedder_loading = state.embedder.as_ref().is_some_and(|e| !e.is_ready());
     let reranker_loading = state.reranker.as_ref().is_some_and(|r| !r.is_ready());
 
+    // Settings-only, no network call: see `remote::mode_and_configured`.
+    let (mode, configured) = crate::retrieval::remote::mode_and_configured(&state.pool)
+        .await
+        .map_err(ApiError::Internal)?;
+
     Ok(Json(RetrievalStatusResponse {
         embedder: state.embedder.as_ref().map(|e| EmbedderStatus {
             id: e.id(),
@@ -107,6 +120,8 @@ pub async fn status(State(state): State<AppState>) -> ApiResult<Json<RetrievalSt
         indexed_chunks,
         total_chunks,
         loading: embedder_loading || reranker_loading,
+        mode,
+        configured,
     }))
 }
 

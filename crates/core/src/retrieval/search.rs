@@ -184,6 +184,29 @@ fn push_source_filter(qb: &mut sqlx::QueryBuilder<Sqlite>, source_ids: Option<&[
     }
 }
 
+/// Whether the vector half of a search should even be attempted: calls
+/// `prepare()` (bounded by `timeout`, the same budget `embed_timeout`
+/// gives the query embedding itself) and, if that succeeds, checks
+/// `is_ready()`. Any failure - not configured, prepare erroring, prepare
+/// timing out, or `is_ready()` still false right after a successful
+/// `prepare()` (a mock reporting itself not ready, or a local model still
+/// loading) - means the caller should fall back to full-text-only
+/// results instead of touching the vector index.
+async fn vector_half_ready(embedder: &dyn Embedder, timeout: Duration) -> bool {
+    match tokio::time::timeout(timeout, embedder.prepare()).await {
+        Ok(Ok(true)) => embedder.is_ready(),
+        Ok(Ok(false)) => false,
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "embedder not reachable, falling back to full-text-only results");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("embedder prepare timed out, falling back to full-text-only results");
+            false
+        }
+    }
+}
+
 async fn vector_candidate_ids(
     pool: &SqlitePool,
     embedder: &dyn Embedder,
@@ -194,7 +217,14 @@ async fn vector_candidate_ids(
     embed_timeout: Duration,
 ) -> anyhow::Result<Vec<String>> {
     let qvec = match tokio::time::timeout(embed_timeout, embedder.embed_query(query)).await {
-        Ok(result) => result?,
+        Ok(Ok(vector)) => vector,
+        Ok(Err(err)) => {
+            // The embedding service errored (unreachable, bad response,
+            // ...); don't fail the whole search over it, fall back to
+            // full-text-only.
+            tracing::warn!(error = %err, "query embedding failed, falling back to full-text-only results");
+            return Ok(Vec::new());
+        }
         Err(_) => {
             // Embedder busy (e.g. indexing a long document); don't make
             // this search wait on it, fall back to full-text-only.
@@ -314,20 +344,30 @@ pub async fn hybrid_search(
         None => Vec::new(),
     };
 
-    let vector_ids = match embedder.filter(|e| e.is_ready()) {
-        Some(embedder) => {
-            vector_candidate_ids(
-                pool,
-                embedder,
-                &params.project_id,
-                &params.query,
-                source_ids,
-                VECTOR_CANDIDATES,
-                params.embed_timeout,
-            )
-            .await?
+    let vector_ids = match embedder {
+        Some(embedder) if vector_half_ready(embedder, params.embed_timeout).await => {
+            match vector::ensure_index_for_embedder(pool, embedder).await {
+                Ok(_) => vector_candidate_ids(
+                    pool,
+                    embedder,
+                    &params.project_id,
+                    &params.query,
+                    source_ids,
+                    VECTOR_CANDIDATES,
+                    params.embed_timeout,
+                )
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::warn!(error = %err, "vector search failed, falling back to full-text-only results");
+                    Vec::new()
+                }),
+                Err(err) => {
+                    tracing::warn!(error = %err, "failed to ensure the vector index, falling back to full-text-only results");
+                    Vec::new()
+                }
+            }
         }
-        None => Vec::new(),
+        _ => Vec::new(),
     };
 
     let fused = reciprocal_rank_fusion(&[&fts_ids, &vector_ids], RRF_K);

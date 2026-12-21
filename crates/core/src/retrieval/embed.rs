@@ -21,6 +21,18 @@ pub trait Embedder: Send + Sync {
     /// Embeds a single search query.
     async fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>>;
 
+    /// Makes sure `id()`/`dim()` can be trusted, refreshing whatever the
+    /// implementation needs to refresh (settings, a learned dimension, ...)
+    /// to get there. Callers must call this before relying on `id()`/
+    /// `dim()`. Returns `Ok(false)` when the embedder is not configured
+    /// (nothing to embed with), `Ok(true)` when `id()`/`dim()` are valid,
+    /// and `Err` when the underlying service should be reachable but
+    /// isn't. Implementations with nothing to prepare (mocks, anything
+    /// valid the moment it is constructed) can keep the default.
+    async fn prepare(&self) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+
     /// Whether the underlying model is loaded and can serve requests
     /// without blocking on a download. Implementations that have nothing
     /// to load (mocks, anything that is ready the moment it is

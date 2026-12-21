@@ -42,6 +42,24 @@ async fn chunk_rows_for_source(
 #[async_trait]
 impl ChunkIndexer for VectorIndexer {
     async fn index_source(&self, pool: &SqlitePool, source_id: &str) -> anyhow::Result<()> {
+        match self.embedder.prepare().await {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(err) => {
+                // The embedding service isn't reachable right now. Leave
+                // this source's vectors as they are (none, on first
+                // ingest) and let full-text search carry it; a later
+                // manual/automatic reindex can fill vectors in once the
+                // service is back.
+                tracing::warn!(
+                    error = %err,
+                    source_id,
+                    "embedder not reachable, skipping vector indexing for this source"
+                );
+                return Ok(());
+            }
+        }
+
         vector::ensure_index_for_embedder(pool, self.embedder.as_ref()).await?;
         vector::delete_orphan_vectors(pool).await?;
 
@@ -55,8 +73,17 @@ impl ChunkIndexer for VectorIndexer {
         let texts: Vec<String> = rows.iter().map(|(_, text)| text.clone()).collect();
         let mut vectors = Vec::with_capacity(texts.len());
         for batch in texts.chunks(EMBED_BATCH_SIZE) {
-            let embedded = self.embedder.embed_passages(batch.to_vec()).await?;
-            vectors.extend(embedded);
+            match self.embedder.embed_passages(batch.to_vec()).await {
+                Ok(embedded) => vectors.extend(embedded),
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        source_id,
+                        "embedding batch failed, skipping vector indexing for this source"
+                    );
+                    return Ok(());
+                }
+            }
         }
 
         let pairs: Vec<(i64, Vec<f32>)> = rowids.into_iter().zip(vectors).collect();
@@ -88,4 +115,148 @@ pub async fn reindex_all_ready_sources(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{init_test_pool, projects, sources};
+    use crate::sources::chunking::ChunkDraft;
+
+    /// `prepare()` fails as if the embedding service were unreachable.
+    struct FailingPrepareEmbedder;
+
+    #[async_trait]
+    impl Embedder for FailingPrepareEmbedder {
+        fn id(&self) -> String {
+            "failing-prepare".to_string()
+        }
+
+        fn dim(&self) -> usize {
+            8
+        }
+
+        async fn embed_passages(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+            Ok(texts.iter().map(|_| vec![0.0; 8]).collect())
+        }
+
+        async fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+            Ok(vec![0.0; 8])
+        }
+
+        async fn prepare(&self) -> anyhow::Result<bool> {
+            anyhow::bail!("embedding service unreachable")
+        }
+    }
+
+    /// `prepare()` reports "not configured", same as `RemoteEmbedder`
+    /// with `embedding.mode` set to `off` or no model/base URL set.
+    struct UnconfiguredEmbedder;
+
+    #[async_trait]
+    impl Embedder for UnconfiguredEmbedder {
+        fn id(&self) -> String {
+            "unconfigured".to_string()
+        }
+
+        fn dim(&self) -> usize {
+            0
+        }
+
+        async fn embed_passages(&self, _texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+            anyhow::bail!("not configured")
+        }
+
+        async fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+            anyhow::bail!("not configured")
+        }
+
+        async fn prepare(&self) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+    }
+
+    /// `prepare()` succeeds, but every embedding call fails - standing in
+    /// for a service that answers health checks but errors on the actual
+    /// embedding request.
+    struct FailingEmbedEmbedder;
+
+    #[async_trait]
+    impl Embedder for FailingEmbedEmbedder {
+        fn id(&self) -> String {
+            "failing-embed".to_string()
+        }
+
+        fn dim(&self) -> usize {
+            8
+        }
+
+        async fn embed_passages(&self, _texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+            anyhow::bail!("embedding request failed")
+        }
+
+        async fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+            anyhow::bail!("embedding request failed")
+        }
+    }
+
+    async fn source_with_one_chunk(pool: &SqlitePool) -> String {
+        let project = projects::create(pool, "p", "research", None, None, None)
+            .await
+            .unwrap();
+        let source = sources::create(pool, &project.id, "text", "note", None)
+            .await
+            .unwrap();
+        sources::replace_chunks(
+            pool,
+            &source.id,
+            &[ChunkDraft {
+                ordinal: 0,
+                text: "ein kurzer text".to_string(),
+                page_from: None,
+                page_to: None,
+                section: None,
+                token_count: 3,
+            }],
+        )
+        .await
+        .unwrap();
+        source.id
+    }
+
+    #[tokio::test]
+    async fn index_source_is_ok_and_writes_no_vectors_when_the_service_is_unreachable() {
+        crate::retrieval::vector::ensure_vec_extension_registered();
+        let pool = init_test_pool().await;
+        let source_id = source_with_one_chunk(&pool).await;
+        let indexer = VectorIndexer::new(Arc::new(FailingPrepareEmbedder));
+
+        indexer.index_source(&pool, &source_id).await.unwrap();
+
+        assert_eq!(vector::vector_count(&pool).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn index_source_is_ok_and_writes_no_vectors_when_not_configured() {
+        crate::retrieval::vector::ensure_vec_extension_registered();
+        let pool = init_test_pool().await;
+        let source_id = source_with_one_chunk(&pool).await;
+        let indexer = VectorIndexer::new(Arc::new(UnconfiguredEmbedder));
+
+        indexer.index_source(&pool, &source_id).await.unwrap();
+
+        assert_eq!(vector::vector_count(&pool).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn index_source_is_ok_and_writes_no_vectors_when_embedding_fails() {
+        crate::retrieval::vector::ensure_vec_extension_registered();
+        let pool = init_test_pool().await;
+        let source_id = source_with_one_chunk(&pool).await;
+        let indexer = VectorIndexer::new(Arc::new(FailingEmbedEmbedder));
+
+        indexer.index_source(&pool, &source_id).await.unwrap();
+
+        assert_eq!(vector::vector_count(&pool).await.unwrap(), 0);
+    }
 }

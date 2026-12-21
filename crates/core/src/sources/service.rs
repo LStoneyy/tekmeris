@@ -287,6 +287,50 @@ mod tests {
         }
     }
 
+    /// Returns `Err` from `index_source` without panicking, standing in
+    /// for an embedding service that is unreachable or erroring.
+    /// `VectorIndexer` itself already turns that into `Ok(())` (see
+    /// `retrieval::indexer`'s own tests), but this guards the
+    /// `ingest_source` level too: even a raw `Err` from whatever
+    /// `ChunkIndexer` is configured must never leave the source `failed`
+    /// - full-text search must still work off whatever got chunked.
+    #[derive(Debug, Default, Clone, Copy)]
+    struct FailingIndexer;
+
+    #[async_trait]
+    impl ChunkIndexer for FailingIndexer {
+        async fn index_source(&self, _pool: &SqlitePool, _source_id: &str) -> anyhow::Result<()> {
+            anyhow::bail!("embedding service unreachable")
+        }
+
+        async fn remove_source(&self, _pool: &SqlitePool, _source_id: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failing_indexer_still_leaves_the_source_ready() {
+        let pool = init_test_pool().await;
+        let project = projects::create(&pool, "p", "research", None, None, None)
+            .await
+            .unwrap();
+        let source = sources::create(&pool, &project.id, "text", "note", None)
+            .await
+            .unwrap();
+        sources::set_file_path(&pool, &source.id, "note.txt")
+            .await
+            .unwrap();
+        let state = test_state(pool.clone(), Arc::new(FailingIndexer)).await;
+        tokio::fs::write(state.files_dir.join("note.txt"), "ein kurzer text")
+            .await
+            .unwrap();
+
+        ingest_source(&state, &source.id).await.unwrap();
+
+        let record = sources::get(&pool, &source.id).await.unwrap();
+        assert_eq!(record.status, "ready");
+    }
+
     /// `ingest_source` returning `Err` (here: a source whose `file_path`
     /// was never set) must still leave the source `failed` with that
     /// error, not stuck in `processing` forever.

@@ -14,20 +14,29 @@ const DEFAULT_EMBEDDING_MODEL: &str = "multilingual-e5-small";
 #[cfg(feature = "local-embeddings")]
 const DEFAULT_RERANKER_MODEL: &str = "bge-reranker-v2-m3";
 
-/// Builds the embedder/reranker pair from settings. Outside the
-/// `local-embeddings` feature there is no real model to build, so this
-/// always returns `(None, None)` and search runs FTS-only.
+/// Builds the local ONNX embedder/reranker pair when compiled with the
+/// `local-embeddings` feature, `config.local_models` is set, and
+/// `embedding.mode` is `local`. Returns `Ok(None)` otherwise, leaving the
+/// caller to fall back to [`retrieval::RemoteEmbedder`].
 #[cfg(feature = "local-embeddings")]
-async fn build_embedder_and_reranker(
+async fn local_embedder_and_reranker(
     pool: &sqlx::SqlitePool,
     config: &Config,
-) -> anyhow::Result<(Option<Arc<dyn Embedder>>, Option<Arc<dyn Reranker>>)> {
+) -> anyhow::Result<Option<(Arc<dyn Embedder>, Option<Arc<dyn Reranker>>)>> {
     if !config.local_models {
-        return Ok((None, None));
+        return Ok(None);
     }
+    let settings = db::settings::get_all(pool).await?;
+    let mode = settings
+        .get("embedding.mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("remote");
+    if mode != "local" {
+        return Ok(None);
+    }
+
     use crate::retrieval::fastembed::{confine_hf_downloads, FastEmbedder, FastReranker};
 
-    let settings = db::settings::get_all(pool).await?;
     let models_dir = config.data_dir.join("models");
     confine_hf_downloads(&models_dir);
 
@@ -54,15 +63,37 @@ async fn build_embedder_and_reranker(
         None
     };
 
-    Ok((Some(embedder), reranker))
+    Ok(Some((embedder, reranker)))
 }
 
 #[cfg(not(feature = "local-embeddings"))]
-async fn build_embedder_and_reranker(
+async fn local_embedder_and_reranker(
     _pool: &sqlx::SqlitePool,
     _config: &Config,
+) -> anyhow::Result<Option<(Arc<dyn Embedder>, Option<Arc<dyn Reranker>>)>> {
+    Ok(None)
+}
+
+/// Builds the embedder/reranker pair. Defaults to a `RemoteEmbedder`
+/// talking to whatever OpenAI-compatible `/embeddings` endpoint `settings`
+/// (or, failing that, the configured LLM provider) points at - entirely
+/// settings-driven, so it may turn out "not configured" at runtime
+/// without anything here needing to change. Only falls back to the
+/// bundled ONNX models via [`local_embedder_and_reranker`] when that
+/// opts in (see there). Never returns `None` for the embedder:
+/// `config.local_models == false` used to disable embedding outright, but
+/// now only rules out the local path, not the remote one.
+async fn build_embedder_and_reranker(
+    pool: &sqlx::SqlitePool,
+    config: &Config,
+    http_client: reqwest::Client,
 ) -> anyhow::Result<(Option<Arc<dyn Embedder>>, Option<Arc<dyn Reranker>>)> {
-    Ok((None, None))
+    if let Some((embedder, reranker)) = local_embedder_and_reranker(pool, config).await? {
+        return Ok((Some(embedder), reranker));
+    }
+    let embedder: Arc<dyn Embedder> =
+        Arc::new(retrieval::RemoteEmbedder::new(pool.clone(), http_client));
+    Ok((Some(embedder), None))
 }
 
 /// Builds application state for `config`: opens the SQLite pool (creating
@@ -81,21 +112,56 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
     let provider_factory = state::default_provider_factory(http_client.clone());
     let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
 
-    let (embedder, reranker) = build_embedder_and_reranker(&pool, config).await?;
+    let (embedder, reranker) =
+        build_embedder_and_reranker(&pool, config, http_client.clone()).await?;
 
-    // Loading the embedding model (and, heavier still, the reranker) can
-    // take minutes the first time it has to download ~2 GB of weights.
-    // Doing that inline in the first search would hold up whatever chat
-    // triggered it for just as long, so it happens once in the
-    // background instead; `hybrid_search` already copes with an embedder
-    // or reranker that isn't ready yet.
+    let indexer: Arc<dyn ChunkIndexer> = match &embedder {
+        Some(embedder) => Arc::new(retrieval::VectorIndexer::new(embedder.clone())),
+        None => Arc::new(NoopIndexer),
+    };
+
+    // Getting the embedder/reranker ready (loading local ONNX weights -
+    // possibly downloading ~2 GB on first use - or reaching a remote
+    // `/embeddings` endpoint and learning its dimension) can take a while
+    // and, for a remote endpoint that isn't running yet, may simply fail.
+    // Doing that inline here would hold up server startup for just as
+    // long, so it happens once in the background instead; `hybrid_search`
+    // and `VectorIndexer::index_source` already call `prepare()`
+    // themselves and cope with it not being ready yet.
     if embedder.is_some() || reranker.is_some() {
         let embedder = embedder.clone();
         let reranker = reranker.clone();
+        let pool = pool.clone();
+        let indexer = indexer.clone();
         tokio::spawn(async move {
             if let Some(embedder) = &embedder {
-                if let Err(err) = embedder.embed_query("warm up").await {
-                    tracing::warn!(error = %err, "embedder warm-up failed");
+                match embedder.prepare().await {
+                    Ok(true) => {
+                        if let Err(err) = embedder.embed_query("warm up").await {
+                            tracing::warn!(error = %err, "embedder warm-up failed");
+                        }
+                        match vector::ensure_index_for_embedder(&pool, embedder.as_ref()).await {
+                            Ok(true) => {
+                                if let Err(err) =
+                                    retrieval::reindex_all_ready_sources(&pool, indexer.as_ref())
+                                        .await
+                                {
+                                    tracing::error!(error = %err, "background reindex after model change failed");
+                                }
+                            }
+                            Ok(false) => {}
+                            Err(err) => {
+                                tracing::warn!(error = %err, "failed to ensure the vector index")
+                            }
+                        }
+                    }
+                    Ok(false) => tracing::info!(
+                        "embedding is not configured; search runs full-text-only until it is"
+                    ),
+                    Err(err) => tracing::warn!(
+                        error = %err,
+                        "embedder not reachable at startup; search runs full-text-only until it is"
+                    ),
                 }
             }
             if let Some(reranker) = &reranker {
@@ -108,27 +174,6 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
             }
         });
     }
-
-    let indexer: Arc<dyn ChunkIndexer> = match &embedder {
-        Some(embedder) => {
-            let rebuilt = vector::ensure_index_for_embedder(&pool, embedder.as_ref()).await?;
-            let indexer: Arc<dyn ChunkIndexer> =
-                Arc::new(retrieval::VectorIndexer::new(embedder.clone()));
-            if rebuilt {
-                let pool = pool.clone();
-                let indexer = indexer.clone();
-                tokio::spawn(async move {
-                    if let Err(err) =
-                        retrieval::reindex_all_ready_sources(&pool, indexer.as_ref()).await
-                    {
-                        tracing::error!(error = %err, "background reindex after model change failed");
-                    }
-                });
-            }
-            indexer
-        }
-        None => Arc::new(NoopIndexer),
-    };
 
     Ok(AppState {
         pool,

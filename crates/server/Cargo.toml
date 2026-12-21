@@ -8,7 +8,7 @@ name = "tekmeris"
 path = "src/main.rs"
 
 [features]
-default = ["local-embeddings"]
+default = []
 embedded-frontend = ["tekmeris-core/embedded-frontend"]
 local-embeddings = ["tekmeris-core/local-embeddings"]
 

@@ -399,6 +399,44 @@ async fn empty_query_is_rejected_with_422() {
 }
 
 #[tokio::test]
+async fn retrieval_status_reports_mode_and_configured_from_settings() {
+    let app = build(None).await;
+
+    let status = body_json(
+        app.router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status["mode"], "remote");
+    assert_eq!(status["configured"], false);
+
+    tekmeris_core::db::settings::set(
+        &app.state.pool,
+        "embedding.base_url",
+        &json!("http://example.invalid"),
+    )
+    .await
+    .unwrap();
+    tekmeris_core::db::settings::set(&app.state.pool, "embedding.model", &json!("test-model"))
+        .await
+        .unwrap();
+
+    let status = body_json(
+        app.router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status["mode"], "remote");
+    assert_eq!(status["configured"], true);
+}
+
+#[tokio::test]
 async fn hybrid_search_falls_back_to_fts_only_while_the_embedder_is_not_ready() {
     use tekmeris_core::retrieval::mock::{HashEmbedder, NotReadyEmbedder, NotReadyReranker};
     use tekmeris_core::retrieval::{hybrid_search, Embedder, Reranker, SearchParams};
@@ -485,5 +523,110 @@ async fn hybrid_search_falls_back_to_fts_only_when_the_embedder_times_out() {
     assert!(
         hits[0].vector_rank.is_none(),
         "vector candidates should be skipped once the embedder times out"
+    );
+}
+
+/// Reports itself ready and reports `prepare()` as succeeding, but every
+/// embedding call errors - standing in for a remote embedding service
+/// that answers but then fails the actual request.
+struct ErroringEmbedder {
+    inner: tekmeris_core::retrieval::mock::HashEmbedder,
+}
+
+#[async_trait::async_trait]
+impl tekmeris_core::retrieval::Embedder for ErroringEmbedder {
+    fn id(&self) -> String {
+        "erroring".to_string()
+    }
+
+    fn dim(&self) -> usize {
+        self.inner.dim
+    }
+
+    async fn embed_passages(&self, _texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+        anyhow::bail!("embedding service returned an error")
+    }
+
+    async fn embed_query(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+        anyhow::bail!("embedding service returned an error")
+    }
+}
+
+#[tokio::test]
+async fn hybrid_search_falls_back_to_fts_only_when_the_query_embedding_errors() {
+    use tekmeris_core::retrieval::mock::HashEmbedder;
+    use tekmeris_core::retrieval::{hybrid_search, SearchParams};
+
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    let erroring_embedder = ErroringEmbedder {
+        inner: HashEmbedder::new(32),
+    };
+
+    let params = SearchParams::new(project_id, "Mietrecht");
+    let hits = hybrid_search(&app.state.pool, Some(&erroring_embedder), None, params)
+        .await
+        .unwrap();
+
+    assert!(!hits.is_empty(), "FTS alone should still find the chunk");
+    assert!(
+        hits[0].vector_rank.is_none(),
+        "vector candidates should be skipped once the query embedding errors"
+    );
+}
+
+/// `prepare()` fails as if the embedding service itself were
+/// unreachable, standing in for `RemoteEmbedder` against a dead server.
+struct UnreachableEmbedder {
+    inner: tekmeris_core::retrieval::mock::HashEmbedder,
+}
+
+#[async_trait::async_trait]
+impl tekmeris_core::retrieval::Embedder for UnreachableEmbedder {
+    fn id(&self) -> String {
+        "unreachable".to_string()
+    }
+
+    fn dim(&self) -> usize {
+        self.inner.dim
+    }
+
+    async fn embed_passages(&self, texts: Vec<String>) -> anyhow::Result<Vec<Vec<f32>>> {
+        self.inner.embed_passages(texts).await
+    }
+
+    async fn embed_query(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+        self.inner.embed_query(text).await
+    }
+
+    async fn prepare(&self) -> anyhow::Result<bool> {
+        anyhow::bail!("embedding service unreachable")
+    }
+}
+
+#[tokio::test]
+async fn hybrid_search_falls_back_to_fts_only_when_prepare_errors() {
+    use tekmeris_core::retrieval::mock::HashEmbedder;
+    use tekmeris_core::retrieval::{hybrid_search, SearchParams};
+
+    let app = build(None).await;
+    let project_id = create_project(&app).await;
+    upload_markdown(&app, &project_id, "mietrecht.md", MIETRECHT_MD).await;
+
+    let unreachable_embedder = UnreachableEmbedder {
+        inner: HashEmbedder::new(32),
+    };
+
+    let params = SearchParams::new(project_id, "Mietrecht");
+    let hits = hybrid_search(&app.state.pool, Some(&unreachable_embedder), None, params)
+        .await
+        .unwrap();
+
+    assert!(!hits.is_empty(), "FTS alone should still find the chunk");
+    assert!(
+        hits[0].vector_rank.is_none(),
+        "vector candidates should be skipped once prepare() errors"
     );
 }

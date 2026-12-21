@@ -11,6 +11,9 @@ path = "src/main.rs"
 name = "tekmeris_eval"
 path = "src/lib.rs"
 
+[features]
+local-embeddings = ["tekmeris-core/local-embeddings"]
+
 [dependencies]
 anyhow = "1.0.105"
 axum = { version = "0.8.9", features = ["json"] }
@@ -18,7 +21,7 @@ printpdf = "0.14.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", features = ["sqlite", "runtime-tokio"] }
-tekmeris-core = { path = "../core", features = ["local-embeddings"] }
+tekmeris-core = { path = "../core" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
