@@ -40,7 +40,14 @@ pub struct EvalConfig {
     pub mode: String,
     pub min_pass: usize,
     pub json_report: Option<PathBuf>,
-    pub no_local_models: bool,
+    /// Name of the external embedding model to configure before upload,
+    /// e.g. `bge-m3`. `None` means the run proceeds on full-text search
+    /// only, without waiting for any embedder.
+    pub embedding_model: Option<String>,
+    /// Base URL of the embedding service. `None` falls back to whatever
+    /// `embedding.base_url` setting (or the first provider's base URL)
+    /// is already configured, same as the server does.
+    pub embedding_url: Option<String>,
     pub corpus_pdfs_dir: PathBuf,
     pub questions_path: PathBuf,
 }
@@ -81,7 +88,10 @@ async fn run_inner(
         bind: "127.0.0.1:0".parse().unwrap(),
         token: None,
         cors_origins: Vec::new(),
-        local_models: !config.no_local_models,
+        // The eval tool always drives the external embedding endpoint
+        // (if any) through `embedding.model`/`embedding.base_url`
+        // settings below; the bundled ONNX models are never used here.
+        local_models: false,
     };
 
     let mut state = tekmeris_core::build_state(&core_config).await?;
@@ -139,6 +149,23 @@ async fn run_inner(
     )
     .await?;
 
+    if let Some(embedding_model) = &config.embedding_model {
+        db::settings::set(
+            &state.pool,
+            "embedding.model",
+            &serde_json::json!(embedding_model),
+        )
+        .await?;
+        if let Some(embedding_url) = &config.embedding_url {
+            db::settings::set(
+                &state.pool,
+                "embedding.base_url",
+                &serde_json::json!(embedding_url),
+            )
+            .await?;
+        }
+    }
+
     let pdf_paths = [
         config.corpus_pdfs_dir.join("stadtklima.pdf"),
         config.corpus_pdfs_dir.join("aufbewahrung.pdf"),
@@ -161,8 +188,13 @@ async fn run_inner(
         wait_for_source_ready(&state.pool, &record.id).await?;
     }
 
-    if !config.no_local_models {
-        wait_for_models_ready(&state).await?;
+    if config.embedding_model.is_some() {
+        wait_for_embedding_ready(&state).await?;
+        wait_for_chunks_indexed(&state.pool).await?;
+    } else {
+        println!(
+            "Kein --embedding-model angegeben: Suche läuft ohne Einbettungen, nur per Volltextsuche."
+        );
     }
 
     let questions = scoring::load_questions(&config.questions_path)?;
@@ -194,29 +226,50 @@ async fn wait_for_source_ready(pool: &sqlx::SqlitePool, source_id: &str) -> anyh
     }
 }
 
-/// Waits for the embedder and reranker to answer a trivial query, so the
+/// Waits for the configured embedder to answer a trivial query, so the
 /// eval measures real hybrid search instead of racing the background
-/// warm-up `build_state` kicks off for the local embedding models.
-async fn wait_for_models_ready(state: &tekmeris_core::AppState) -> anyhow::Result<()> {
+/// warm-up `build_state` kicks off, or the probe the first indexing
+/// attempt triggers, for the external embedding endpoint.
+async fn wait_for_embedding_ready(state: &tekmeris_core::AppState) -> anyhow::Result<()> {
     let started = Instant::now();
-    println!("Warte auf Embedder/Reranker (Modelle laden ggf. erstmalig herunter)...");
+    println!("Warte auf den Einbettungsdienst...");
     loop {
         let embedder_ready = match &state.embedder {
             Some(embedder) => embedder.embed_query("ping").await.is_ok(),
             None => true,
         };
-        let reranker_ready = match &state.reranker {
-            Some(reranker) => reranker
-                .rerank("ping", vec!["ping".to_string()])
-                .await
-                .is_ok(),
-            None => true,
-        };
-        if embedder_ready && reranker_ready {
+        if embedder_ready {
             return Ok(());
         }
         if started.elapsed() > MODEL_READY_TIMEOUT {
-            anyhow::bail!("embedder/reranker were not ready within {MODEL_READY_TIMEOUT:?}");
+            anyhow::bail!(
+                "Der Einbettungsdienst hat innerhalb von {MODEL_READY_TIMEOUT:?} nicht geantwortet."
+            );
+        }
+        tokio::time::sleep(POLL_INTERVAL).await;
+    }
+}
+
+/// Waits until every chunk of the uploaded sources has a vector, i.e.
+/// `vector::vector_count` has caught up with the `chunks` table - the
+/// same check `GET /api/retrieval/status` reports as
+/// `indexed_chunks`/`total_chunks`. Indexing is attempted inline during
+/// ingestion but silently skipped if the embedder wasn't reachable yet,
+/// so this can lag behind a source's `ready` status.
+async fn wait_for_chunks_indexed(pool: &sqlx::SqlitePool) -> anyhow::Result<()> {
+    let started = Instant::now();
+    loop {
+        let total_chunks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chunks")
+            .fetch_one(pool)
+            .await?;
+        let indexed_chunks = tekmeris_core::retrieval::vector::vector_count(pool).await?;
+        if indexed_chunks >= total_chunks {
+            return Ok(());
+        }
+        if started.elapsed() > MODEL_READY_TIMEOUT {
+            anyhow::bail!(
+                "Nach {MODEL_READY_TIMEOUT:?} sind erst {indexed_chunks} von {total_chunks} Chunks indexiert."
+            );
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }

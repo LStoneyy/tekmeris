@@ -99,13 +99,19 @@ pub async fn status(State(state): State<AppState>) -> ApiResult<Json<RetrievalSt
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
 
-    let embedder_loading = state.embedder.as_ref().is_some_and(|e| !e.is_ready());
-    let reranker_loading = state.reranker.as_ref().is_some_and(|r| !r.is_ready());
-
     // Settings-only, no network call: see `remote::mode_and_configured`.
     let (mode, configured) = crate::retrieval::remote::mode_and_configured(&state.pool)
         .await
         .map_err(ApiError::Internal)?;
+
+    // Only count the embedder as "loading" when it is actually configured:
+    // an unconfigured `RemoteEmbedder` is permanently `!is_ready()` (it has
+    // nothing to probe), which must read as "not loading, just unused" -
+    // not as an endless loading state. The reranker has no such
+    // perpetually-unconfigured placeholder (it only exists once local
+    // models are actually set up), so its readiness is used as-is.
+    let embedder_loading = configured && state.embedder.as_ref().is_some_and(|e| !e.is_ready());
+    let reranker_loading = state.reranker.as_ref().is_some_and(|r| !r.is_ready());
 
     Ok(Json(RetrievalStatusResponse {
         embedder: state.embedder.as_ref().map(|e| EmbedderStatus {

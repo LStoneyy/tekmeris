@@ -76,10 +76,12 @@ cargo run -p tekmeris-eval -- run --base-url http://100.87.111.55:8012/v1 --mode
 `generate` rendert die Texte aus `eval/corpus/` nach `eval/pdfs/`. `run`
 baut einen frischen Datenordner auf (per `--data-dir` auch dauerhaft),
 legt Provider, Modell und Projekt an, lädt die drei PDFs hoch und schickt
-die zehn Fragen einzeln durch einen eigenen Chat. Beim ersten Lauf lädt der
-Server dabei die Embedding- und Reranker-Modelle in den Datenordner
-herunter, was einige Minuten dauern kann; `run` wartet darauf, bevor es die
-erste Frage schickt. Am Ende steht eine Tabelle sowie „N von 10 bestanden“;
+die zehn Fragen einzeln durch einen eigenen Chat. Mit `--embedding-model
+<name>` (z. B. `--embedding-model bge-m3`) nutzt der Lauf den externen
+Einbettungsdienst: `run` setzt das Modell (und mit `--embedding-url` die
+Basis-URL) vor dem Hochladen und wartet danach, bis der Dienst antwortet und
+alle Chunks indexiert sind. Ohne `--embedding-model` läuft die Suche nur per
+Volltextsuche, ohne Wartezeit. Am Ende steht eine Tabelle sowie „N von 10 bestanden“;
 der Exit-Code ist 0, wenn mindestens `--min-pass` (Standard 8) Fragen
 bestanden haben, sonst 1. Mit `--json <Pfad>` schreibt `run` den vollen
 Bericht zusätzlich als Datei.

@@ -54,7 +54,8 @@ async fn run_pipeline_offline_with_a_mock_provider_produces_a_shaped_report() {
         mode: "research".into(),
         min_pass: 8,
         json_report: None,
-        no_local_models: true,
+        embedding_model: None,
+        embedding_url: None,
         corpus_pdfs_dir: pdfs_dir,
         questions_path: eval_dir.join("questions.json"),
     };

@@ -17,7 +17,7 @@ fn workspace_eval_dir() -> PathBuf {
 
 fn print_usage() {
     eprintln!(
-        "Verwendung:\n  tekmeris-eval generate\n  tekmeris-eval run --base-url <url> --model <name> [--api-key <k>] [--fast-model <name>] [--data-dir <dir>] [--mode research] [--min-pass 8] [--json <pfad>] [--no-local-models]"
+        "Verwendung:\n  tekmeris-eval generate\n  tekmeris-eval run --base-url <url> --model <name> [--api-key <k>] [--fast-model <name>] [--data-dir <dir>] [--mode research] [--min-pass 8] [--json <pfad>] [--embedding-model <name>] [--embedding-url <url>] [--no-local-models]"
     );
 }
 
@@ -67,6 +67,7 @@ fn run_generate() -> i32 {
     }
 }
 
+#[derive(Debug)]
 struct RunArgs {
     base_url: Option<String>,
     model: Option<String>,
@@ -76,7 +77,8 @@ struct RunArgs {
     mode: String,
     min_pass: usize,
     json: Option<PathBuf>,
-    no_local_models: bool,
+    embedding_model: Option<String>,
+    embedding_url: Option<String>,
 }
 
 fn parse_run_args(args: Vec<String>) -> Result<RunArgs, String> {
@@ -89,7 +91,8 @@ fn parse_run_args(args: Vec<String>) -> Result<RunArgs, String> {
         mode: "research".to_string(),
         min_pass: 8,
         json: None,
-        no_local_models: false,
+        embedding_model: None,
+        embedding_url: None,
     };
 
     let mut iter = args.into_iter();
@@ -112,7 +115,12 @@ fn parse_run_args(args: Vec<String>) -> Result<RunArgs, String> {
                     .map_err(|_| format!("--min-pass braucht eine Zahl, bekam {raw:?}"))?;
             }
             "--json" => parsed.json = Some(PathBuf::from(value("--json")?)),
-            "--no-local-models" => parsed.no_local_models = true,
+            "--embedding-model" => parsed.embedding_model = Some(value("--embedding-model")?),
+            "--embedding-url" => parsed.embedding_url = Some(value("--embedding-url")?),
+            // Accepted for backwards compatibility with existing
+            // invocations; the eval tool never uses the bundled ONNX
+            // models anymore, so there is nothing left for this to do.
+            "--no-local-models" => {}
             other => return Err(format!("unbekannte Option: {other}")),
         }
     }
@@ -146,7 +154,8 @@ fn run_run(args: Vec<String>) -> i32 {
         mode: parsed.mode,
         min_pass: parsed.min_pass,
         json_report: parsed.json.clone(),
-        no_local_models: parsed.no_local_models,
+        embedding_model: parsed.embedding_model,
+        embedding_url: parsed.embedding_url,
         corpus_pdfs_dir: eval_dir.join("pdfs"),
         questions_path: eval_dir.join("questions.json"),
     };
@@ -221,4 +230,66 @@ fn print_report(report: &tekmeris_eval::scoring::Report) {
         }
     }
     println!("{} von {} bestanden", report.passed, report.total);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn requires_base_url_and_model() {
+        let err = parse_run_args(args(&["--model", "m"])).unwrap_err();
+        assert!(err.contains("--base-url"));
+
+        let err = parse_run_args(args(&["--base-url", "http://x"])).unwrap_err();
+        assert!(err.contains("--model"));
+    }
+
+    #[test]
+    fn embedding_model_and_url_are_optional_and_independent() {
+        let parsed = parse_run_args(args(&["--base-url", "http://x", "--model", "m"])).unwrap();
+        assert_eq!(parsed.embedding_model, None);
+        assert_eq!(parsed.embedding_url, None);
+
+        let parsed = parse_run_args(args(&[
+            "--base-url",
+            "http://x",
+            "--model",
+            "m",
+            "--embedding-model",
+            "bge-m3",
+            "--embedding-url",
+            "http://embed.invalid/v1",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.embedding_model.as_deref(), Some("bge-m3"));
+        assert_eq!(
+            parsed.embedding_url.as_deref(),
+            Some("http://embed.invalid/v1")
+        );
+    }
+
+    #[test]
+    fn no_local_models_is_accepted_as_a_no_op_alias() {
+        let parsed = parse_run_args(args(&[
+            "--base-url",
+            "http://x",
+            "--model",
+            "m",
+            "--no-local-models",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.embedding_model, None);
+    }
+
+    #[test]
+    fn unknown_option_is_rejected() {
+        let err = parse_run_args(args(&["--base-url", "http://x", "--model", "m", "--bogus"]))
+            .unwrap_err();
+        assert!(err.contains("--bogus"));
+    }
 }

@@ -1,5 +1,7 @@
 mod common;
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use serde_json::json;
@@ -434,6 +436,60 @@ async fn retrieval_status_reports_mode_and_configured_from_settings() {
     .await;
     assert_eq!(status["mode"], "remote");
     assert_eq!(status["configured"], true);
+}
+
+#[tokio::test]
+async fn retrieval_status_loading_is_false_until_remote_embedding_is_configured() {
+    // `build_without_embedder` gives a state with no embedder at all;
+    // swapping in a real but never-probed `RemoteEmbedder` reproduces the
+    // "unconfigured, permanently not-ready" placeholder the default
+    // settings-driven setup actually uses.
+    let app = build_without_embedder(None).await;
+    let mut state = app.state.clone();
+    state.embedder = Some(Arc::new(tekmeris_core::retrieval::RemoteEmbedder::new(
+        state.pool.clone(),
+        state.http_client.clone(),
+    )));
+    let router = tekmeris_core::api::router(state.clone());
+
+    let status = body_json(
+        router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status["configured"], false);
+    assert_eq!(
+        status["loading"], false,
+        "an unconfigured embedder must not read as perpetually loading"
+    );
+
+    tekmeris_core::db::settings::set(
+        &state.pool,
+        "embedding.base_url",
+        &json!("http://example.invalid"),
+    )
+    .await
+    .unwrap();
+    tekmeris_core::db::settings::set(&state.pool, "embedding.model", &json!("test-model"))
+        .await
+        .unwrap();
+
+    let status = body_json(
+        router
+            .clone()
+            .oneshot(get_request("/api/retrieval/status"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status["configured"], true);
+    assert_eq!(
+        status["loading"], true,
+        "a configured but never-probed embedder is still loading"
+    );
 }
 
 #[tokio::test]
