@@ -229,7 +229,7 @@ Jede Phase endet mit einem prüfbaren Ergebnis. Die Phasen in Reihenfolge abarbe
 - [x] `literature_search` über OpenAlex, Crossref und Semantic Scholar, Open-Access-PDFs über Unpaywall, Duplikaterkennung über DOI
 - [x] Rezept `literature_review`: Suchanfragen erzeugen → Treffer → Auswahl → Ingest → Antwort mit wörtlichen Zitaten und Seitenzahl → Literaturverzeichnis im Projektstil
 - [x] Hayagriva für formatierte Verzeichnisse, `.bib`-Export
-- [ ] Lernfunktionen: Zusammenfassung je Quelle oder Kapitel, Notizen, Quiz, Karteikarten mit FSRS-Planung, alle mit `source_refs`
+- [x] Lernfunktionen: Zusammenfassung je Quelle oder Kapitel, Notizen, Quiz, Karteikarten mit FSRS-Planung, alle mit `source_refs`
 
 **Fertig, wenn:** Eine Recherche zu einem Beispielthema liefert mindestens 5 relevante Quellen (aus Zotero oder OpenAlex) und eine Antwort mit wörtlichen Zitaten, Seitenzahlen und einem korrekt formatierten Literaturverzeichnis.
 
