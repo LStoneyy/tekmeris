@@ -10,10 +10,11 @@ import {
 	listChats,
 	listMessages,
 	streamChatMessage,
+	streamLiteratureReview,
 	updateChat as apiUpdateChat,
 	updateProject as apiUpdateProject
 } from '../api/client.ts';
-import type { Chat, Project } from '../api/types.ts';
+import type { Chat, ChatStreamEvent, LiteratureReviewInput, Project } from '../api/types.ts';
 import {
 	abort as applyAbort,
 	applyEvent,
@@ -181,8 +182,26 @@ export class WorkspaceStore {
 	}
 
 	async send(content: string): Promise<void> {
-		if (!this.projectId) {
+		const chatId = await this.ensureChat();
+		if (!chatId) {
 			return;
+		}
+		await this.runStream(chatId, (signal) => streamChatMessage(chatId, { content }, { signal }));
+	}
+
+	async runLiteratureReview(input: LiteratureReviewInput): Promise<void> {
+		const chatId = await this.ensureChat();
+		if (!chatId) {
+			return;
+		}
+		await this.runStream(chatId, (signal) => streamLiteratureReview(chatId, input, { signal }));
+	}
+
+	// Resolves to the chat a send should land in, creating one first if
+	// none is selected yet (and waiting out a creation already in flight).
+	private async ensureChat(): Promise<string | null> {
+		if (!this.projectId) {
+			return null;
 		}
 		if (this.pendingCreate) {
 			await this.pendingCreate.catch(() => null);
@@ -190,11 +209,17 @@ export class WorkspaceStore {
 		if (!this.chatId) {
 			await this.createChat();
 		}
-		const chatId = this.chatId;
-		if (!chatId) {
-			return;
-		}
+		return this.chatId;
+	}
 
+	// Shared by send() and runLiteratureReview(): consumes an event
+	// stream for `chatId`, applying each event to the chat state and
+	// handling abort/network errors the same way regardless of which
+	// endpoint produced the stream.
+	private async runStream(
+		chatId: string,
+		open: (signal: AbortSignal) => AsyncGenerator<ChatStreamEvent>
+	): Promise<void> {
 		const wasEmpty = this.chat.messages.length === 0 && !this.chat.pending;
 		const session: ActiveSend = { chatId, controller: new AbortController(), aborted: false };
 		this.activeSend = session;
@@ -202,11 +227,7 @@ export class WorkspaceStore {
 		this.chatErrorCode = null;
 
 		try {
-			for await (const event of streamChatMessage(
-				chatId,
-				{ content },
-				{ signal: session.controller.signal }
-			)) {
+			for await (const event of open(session.controller.signal)) {
 				if (this.chatId !== chatId) {
 					return;
 				}

@@ -255,4 +255,203 @@ export type ChatStreamEvent =
 	| { type: 'verifying' }
 	| { type: 'verification'; report: VerificationReport }
 	| { type: 'done'; message: Message }
-	| { type: 'error'; code: string; message: string };
+	| { type: 'error'; code: string; message: string }
+	| {
+			type: 'recipe_step';
+			recipe: string;
+			step: string;
+			index: number;
+			total: number;
+			status: 'running' | 'done' | 'failed' | 'skipped';
+			detail: string | null;
+	  };
+
+// --- literature search ------------------------------------------------
+
+export type LitAuthor = { family: string | null; given: string | null };
+
+export type LitKind = 'article' | 'book' | 'chapter' | 'thesis' | 'report' | 'preprint' | 'other';
+
+export type LitRecord = {
+	title: string;
+	authors: LitAuthor[];
+	year: number | null;
+	doi: string | null;
+	venue: string | null;
+	volume: string | null;
+	issue: string | null;
+	pages: string | null;
+	publisher: string | null;
+	kind: LitKind;
+	abstract_text: string | null;
+	url: string | null;
+	oa_pdf_url: string | null;
+	cited_by: number | null;
+	providers: string[];
+	provider_ids: Record<string, string>;
+};
+
+export type LitHit = LitRecord & { in_project: boolean; source_id: string | null };
+
+export type ProviderError = { provider: string; message: string };
+
+export type LitSearchResult = { records: LitHit[]; provider_errors: ProviderError[] };
+
+// --- zotero -------------------------------------------------------------
+
+export type ZoteroCreator = { family: string | null; given: string | null; creator_type: string };
+
+export type ZoteroItem = {
+	key: string;
+	item_type: string;
+	title: string;
+	creators: ZoteroCreator[];
+	year: number | null;
+	date: string | null;
+	doi: string | null;
+	url: string | null;
+	publication_title: string | null;
+	volume: string | null;
+	issue: string | null;
+	pages: string | null;
+	publisher: string | null;
+	place: string | null;
+	abstract_note: string | null;
+	citekey: string | null;
+	pdf_attachment_key: string | null;
+	tags: string[];
+	in_project: boolean;
+	source_id: string | null;
+};
+
+export type ZoteroStatus = {
+	mode: string;
+	reachable: boolean;
+	better_bibtex: boolean;
+	message: string | null;
+};
+
+export type ZoteroSearchResult = { items: ZoteroItem[] };
+
+export type ZoteroImportOutcome = { key: string; source: Source | null; error: string | null };
+
+export type ZoteroImportResult = { results: ZoteroImportOutcome[] };
+
+// --- bibliography ---------------------------------------------------------
+
+export type BibEntry = { source_id: string; citekey: string; text: string; html: string };
+
+export type Bibliography = { style: string; entries: BibEntry[] };
+
+// --- learning: notes, cards, quizzes --------------------------------------
+
+export type SourceRef = {
+	chunk_id: string;
+	source_id: string;
+	source_title: string;
+	page_from: number | null;
+	page_to: number | null;
+	quote: string | null;
+};
+
+export type NoteKind = 'note' | 'summary';
+
+export type Note = {
+	id: string;
+	project_id: string;
+	kind: NoteKind;
+	title: string;
+	body: string;
+	source_id: string | null;
+	source_refs: SourceRef[];
+	created_at: string;
+	updated_at: string;
+};
+
+export type CardLifecycle = 'new' | 'learning' | 'review' | 'relearning';
+
+export type CardState = {
+	stability: number;
+	difficulty: number;
+	reps: number;
+	lapses: number;
+	state: CardLifecycle;
+	last_review: string | null;
+};
+
+export type Card = {
+	id: string;
+	project_id: string;
+	front: string;
+	back: string;
+	source_refs: SourceRef[];
+	fsrs_state: CardState;
+	due_at: string;
+	suspended: boolean;
+	created_at: string;
+	updated_at: string;
+};
+
+export type CardStats = {
+	total: number;
+	due: number;
+	new: number;
+	learning: number;
+	review: number;
+	suspended: number;
+};
+
+export type CardPreview = { again: string; hard: string; good: string; easy: string };
+
+export type QuizQuestion = {
+	question: string;
+	options: string[];
+	correct_index: number;
+	explanation: string | null;
+	source_ref: SourceRef | null;
+};
+
+export type Quiz = {
+	id: string;
+	project_id: string;
+	title: string;
+	questions: QuizQuestion[];
+	source_refs: SourceRef[];
+	created_at: string;
+};
+
+export type GenerateScopeRequest = {
+	source_id: string;
+	section?: string;
+	page_from?: number;
+	page_to?: number;
+	count?: number;
+};
+
+export type GenerationOutcome = {
+	requested: number;
+	created: number;
+	dropped: number;
+	truncated: boolean;
+};
+
+export type FlashcardsResult = GenerationOutcome & { cards: Card[] };
+
+export type QuizGenerateResult = GenerationOutcome & { quiz: Quiz };
+
+// --- recipes --------------------------------------------------------------
+
+export type RecipeInfo = {
+	id: string;
+	title: string;
+	description: string;
+	modes: string[];
+	input_schema: unknown;
+};
+
+export type LiteratureReviewInput = {
+	topic: string;
+	max_sources?: number;
+	use_literature?: boolean;
+	use_zotero?: boolean;
+};

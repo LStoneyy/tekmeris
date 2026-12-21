@@ -6,7 +6,8 @@ import type {
 	VerificationReport
 } from '../api/types';
 
-export type ChatPhase = 'thinking' | 'searching' | 'answering' | 'summarizing' | 'verifying';
+export type ChatPhase =
+	'thinking' | 'searching' | 'answering' | 'summarizing' | 'verifying' | 'recipe';
 
 export type ToolRunView = {
 	id: string;
@@ -16,6 +17,14 @@ export type ToolRunView = {
 	summary: string | null;
 	durationMs: number | null;
 	citations: CitationEntry[];
+};
+
+export type RecipeStepView = {
+	step: string;
+	index: number;
+	total: number;
+	status: 'running' | 'done' | 'failed' | 'skipped';
+	detail: string | null;
 };
 
 export type PendingMessage = {
@@ -28,6 +37,7 @@ export type PendingMessage = {
 	unknown: string[];
 	verification: VerificationReport | null;
 	phase: ChatPhase;
+	recipeSteps: RecipeStepView[];
 };
 
 export type ChatStatus = 'idle' | 'streaming' | 'error';
@@ -53,7 +63,8 @@ function createPendingMessage(id: string): PendingMessage {
 		used: [],
 		unknown: [],
 		verification: null,
-		phase: 'thinking'
+		phase: 'thinking',
+		recipeSteps: []
 	};
 }
 
@@ -107,6 +118,26 @@ function finalizePending(state: ChatState): Message | null {
 		model_id: null,
 		created_at: new Date().toISOString()
 	};
+}
+
+function upsertRecipeStep(
+	steps: RecipeStepView[],
+	event: Extract<ChatStreamEvent, { type: 'recipe_step' }>
+): RecipeStepView[] {
+	const next: RecipeStepView = {
+		step: event.step,
+		index: event.index,
+		total: event.total,
+		status: event.status,
+		detail: event.detail
+	};
+	const existingIndex = steps.findIndex((s) => s.step === event.step);
+	if (existingIndex !== -1) {
+		const updated = [...steps];
+		updated[existingIndex] = next;
+		return updated;
+	}
+	return [...steps, next].sort((a, b) => a.index - b.index);
 }
 
 export function applyEvent(state: ChatState, event: ChatStreamEvent): ChatState {
@@ -230,6 +261,19 @@ export function applyEvent(state: ChatState, event: ChatStreamEvent): ChatState 
 			}
 			return { ...state, pending: { ...state.pending, verification: event.report } };
 
+		case 'recipe_step':
+			if (!state.pending) {
+				return state;
+			}
+			return {
+				...state,
+				pending: {
+					...state.pending,
+					phase: 'recipe',
+					recipeSteps: upsertRecipeStep(state.pending.recipeSteps, event)
+				}
+			};
+
 		case 'done':
 			return {
 				messages: [...state.messages, event.message],
@@ -286,4 +330,17 @@ export function messageToolRuns(message: Message): ToolRunView[] {
 
 export function messageVerification(message: Message): VerificationReport | null {
 	return message.citations?.verification ?? null;
+}
+
+export type RecipeProgress = { done: number; total: number; current: RecipeStepView | null };
+
+export function recipeProgress(pending: PendingMessage | null): RecipeProgress {
+	if (!pending || pending.recipeSteps.length === 0) {
+		return { done: 0, total: 0, current: null };
+	}
+	const steps = pending.recipeSteps;
+	const total = steps[0].total;
+	const done = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
+	const current = steps.find((s) => s.status === 'running') ?? steps[steps.length - 1];
+	return { done, total, current };
 }

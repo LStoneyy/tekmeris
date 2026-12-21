@@ -2,20 +2,33 @@ import { readSse } from './sse';
 import { resolveConnection, type Connection } from './connection';
 import type {
 	AuthStatus,
+	Bibliography,
+	Card,
+	CardPreview,
+	CardStats,
 	Chat,
 	ChatStreamEvent,
 	Chunk,
 	ChunkDetail,
 	CitationEntry,
+	FlashcardsResult,
+	GenerateScopeRequest,
 	HealthStatus,
+	LitRecord,
+	LitSearchResult,
+	LiteratureReviewInput,
 	Message,
 	Model,
 	ModelRole,
+	Note,
 	ProbeResult,
 	Project,
 	ProjectMode,
 	Provider,
 	ProviderKind,
+	Quiz,
+	QuizGenerateResult,
+	RecipeInfo,
 	RemoteModel,
 	RetrievalStatus,
 	SearchResponse,
@@ -23,7 +36,10 @@ import type {
 	Source,
 	ToolRun,
 	VerificationReport,
-	WebSearchResponse
+	WebSearchResponse,
+	ZoteroImportResult,
+	ZoteroSearchResult,
+	ZoteroStatus
 } from './types';
 
 export class ApiError extends Error {
@@ -496,6 +512,351 @@ export async function* streamChatMessage(
 				break;
 			case 'error':
 				yield { type: 'error', code: parsed.code as string, message: parsed.message as string };
+				break;
+			case 'recipe_step':
+				yield {
+					type: 'recipe_step',
+					recipe: parsed.recipe as string,
+					step: parsed.step as string,
+					index: parsed.index as number,
+					total: parsed.total as number,
+					status: parsed.status as 'running' | 'done' | 'failed' | 'skipped',
+					detail: (parsed.detail as string | null) ?? null
+				};
+				break;
+			default:
+				break;
+		}
+	}
+}
+
+// --- literature search ------------------------------------------------
+
+export function searchLiterature(body: {
+	query: string;
+	limit?: number;
+	providers?: string[];
+	project_id?: string;
+}): Promise<LitSearchResult> {
+	return request<LitSearchResult>('/api/literature/search', { method: 'POST', body });
+}
+
+export function importLiterature(
+	projectId: string,
+	body: { record: LitRecord; fetch_pdf?: boolean }
+): Promise<Source> {
+	return request<Source>(`/api/projects/${projectId}/literature/import`, {
+		method: 'POST',
+		body
+	});
+}
+
+// --- zotero ---------------------------------------------------------------
+
+export function getZoteroStatus(): Promise<ZoteroStatus> {
+	return request<ZoteroStatus>('/api/zotero/status');
+}
+
+export function searchZotero(params: {
+	q: string;
+	limit?: number;
+	project_id?: string;
+}): Promise<ZoteroSearchResult> {
+	const query = new URLSearchParams();
+	query.set('q', params.q);
+	if (params.limit !== undefined) {
+		query.set('limit', String(params.limit));
+	}
+	if (params.project_id !== undefined) {
+		query.set('project_id', params.project_id);
+	}
+	return request<ZoteroSearchResult>(`/api/zotero/search?${query.toString()}`);
+}
+
+export function importZotero(
+	projectId: string,
+	body: { keys: string[]; with_pdf?: boolean }
+): Promise<ZoteroImportResult> {
+	return request<ZoteroImportResult>(`/api/projects/${projectId}/zotero/import`, {
+		method: 'POST',
+		body
+	});
+}
+
+// --- bibliography -----------------------------------------------------
+
+export function getBibliography(projectId: string, style?: string): Promise<Bibliography> {
+	const query = style ? `?style=${encodeURIComponent(style)}` : '';
+	return request<Bibliography>(`/api/projects/${projectId}/bibliography${query}`);
+}
+
+const DEFAULT_BIBTEX_FILENAME = 'literatur.bib';
+
+function filenameFromContentDisposition(header: string | null): string {
+	if (!header) {
+		return DEFAULT_BIBTEX_FILENAME;
+	}
+	const match = /filename="?([^";]+)"?/.exec(header);
+	return match ? match[1] : DEFAULT_BIBTEX_FILENAME;
+}
+
+export async function downloadBibtex(projectId: string): Promise<{ blob: Blob; filename: string }> {
+	const connection = await resolveConnection();
+	const init = withAuthHeaders(connection, {});
+
+	let response: Response;
+	try {
+		response = await fetch(
+			`${connection.baseUrl}/api/projects/${projectId}/bibliography.bib`,
+			init
+		);
+	} catch {
+		throw new ApiError(0, 'network', 'Keine Verbindung zum Server möglich.');
+	}
+
+	if (!response.ok) {
+		const json = parseJson(await response.text());
+		const errorBody = json as ServerErrorBody | undefined;
+		throw new ApiError(
+			response.status,
+			errorBody?.error?.code ?? 'unknown',
+			errorBody?.error?.message ?? `Anfrage fehlgeschlagen (${response.status}).`
+		);
+	}
+
+	const filename = filenameFromContentDisposition(response.headers.get('content-disposition'));
+	return { blob: await response.blob(), filename };
+}
+
+// --- learning: notes --------------------------------------------------
+
+export function listNotes(projectId: string): Promise<Note[]> {
+	return request<Note[]>(`/api/projects/${projectId}/notes`);
+}
+
+export function createNote(
+	projectId: string,
+	body: {
+		kind?: 'note' | 'summary';
+		title: string;
+		body: string;
+		source_id?: string;
+		source_refs?: unknown;
+	}
+): Promise<Note> {
+	return request<Note>(`/api/projects/${projectId}/notes`, { method: 'POST', body });
+}
+
+export function updateNote(id: string, patch: { title?: string; body?: string }): Promise<Note> {
+	return request<Note>(`/api/notes/${id}`, { method: 'PATCH', body: patch });
+}
+
+export function deleteNote(id: string): Promise<void> {
+	return request<void>(`/api/notes/${id}`, { method: 'DELETE' });
+}
+
+// --- learning: cards --------------------------------------------------
+
+export function listCards(projectId: string, options: { due?: boolean } = {}): Promise<Card[]> {
+	const query = options.due ? '?due=true' : '';
+	return request<Card[]>(`/api/projects/${projectId}/cards${query}`);
+}
+
+export function createCard(
+	projectId: string,
+	body: { front: string; back: string; source_refs?: unknown }
+): Promise<Card> {
+	return request<Card>(`/api/projects/${projectId}/cards`, { method: 'POST', body });
+}
+
+export function updateCard(
+	id: string,
+	patch: { front?: string; back?: string; suspended?: boolean }
+): Promise<Card> {
+	return request<Card>(`/api/cards/${id}`, { method: 'PATCH', body: patch });
+}
+
+export function deleteCard(id: string): Promise<void> {
+	return request<void>(`/api/cards/${id}`, { method: 'DELETE' });
+}
+
+export function getCardStats(projectId: string): Promise<CardStats> {
+	return request<CardStats>(`/api/projects/${projectId}/cards/stats`);
+}
+
+export function reviewCard(id: string, rating: 1 | 2 | 3 | 4): Promise<Card> {
+	return request<Card>(`/api/cards/${id}/review`, { method: 'POST', body: { rating } });
+}
+
+export function previewCard(id: string): Promise<CardPreview> {
+	return request<CardPreview>(`/api/cards/${id}/preview`);
+}
+
+// --- learning: quizzes --------------------------------------------------
+
+export function listQuizzes(projectId: string): Promise<Quiz[]> {
+	return request<Quiz[]>(`/api/projects/${projectId}/quizzes`);
+}
+
+export function getQuiz(id: string): Promise<Quiz> {
+	return request<Quiz>(`/api/quizzes/${id}`);
+}
+
+export function deleteQuiz(id: string): Promise<void> {
+	return request<void>(`/api/quizzes/${id}`, { method: 'DELETE' });
+}
+
+// --- learning: generation -----------------------------------------------
+
+export function generateSummary(projectId: string, body: GenerateScopeRequest): Promise<Note> {
+	return request<Note>(`/api/projects/${projectId}/learn/summary`, { method: 'POST', body });
+}
+
+export function generateFlashcards(
+	projectId: string,
+	body: GenerateScopeRequest
+): Promise<FlashcardsResult> {
+	return request<FlashcardsResult>(`/api/projects/${projectId}/learn/flashcards`, {
+		method: 'POST',
+		body
+	});
+}
+
+export function generateQuiz(
+	projectId: string,
+	body: GenerateScopeRequest
+): Promise<QuizGenerateResult> {
+	return request<QuizGenerateResult>(`/api/projects/${projectId}/learn/quiz`, {
+		method: 'POST',
+		body
+	});
+}
+
+// --- recipes ------------------------------------------------------------
+
+export function listRecipes(): Promise<RecipeInfo[]> {
+	return request<RecipeInfo[]>('/api/recipes');
+}
+
+export async function* streamLiteratureReview(
+	chatId: string,
+	input: LiteratureReviewInput,
+	options: { signal?: AbortSignal } = {}
+): AsyncGenerator<ChatStreamEvent> {
+	const connection = await resolveConnection();
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+	const init: RequestInit = {
+		method: 'POST',
+		headers,
+		body: JSON.stringify(input),
+		signal: options.signal
+	};
+
+	if (connection.token) {
+		headers['Authorization'] = `Bearer ${connection.token}`;
+	} else {
+		init.credentials = 'include';
+	}
+
+	let response: Response;
+	try {
+		response = await fetch(
+			`${connection.baseUrl}/api/chats/${chatId}/recipes/literature_review`,
+			init
+		);
+	} catch {
+		throw new ApiError(0, 'network', 'Keine Verbindung zum Server möglich.');
+	}
+
+	const contentType = response.headers.get('content-type') ?? '';
+
+	if (!contentType.includes('text/event-stream')) {
+		const json = parseJson(await response.text());
+		const errorBody = json as ServerErrorBody | undefined;
+		throw new ApiError(
+			response.status,
+			errorBody?.error?.code ?? 'unknown',
+			errorBody?.error?.message ?? 'Unerwartete Antwort vom Server.'
+		);
+	}
+
+	if (!response.body) {
+		throw new ApiError(response.status, 'unknown', 'Leere Antwort vom Server.');
+	}
+
+	for await (const { event, data } of readSse(response.body)) {
+		const parsed = JSON.parse(data) as Record<string, unknown>;
+
+		switch (event) {
+			case 'message_start':
+				yield {
+					type: 'message_start',
+					user_message: parsed.user_message as Message,
+					assistant_message_id: parsed.assistant_message_id as string
+				};
+				break;
+			case 'reasoning':
+				yield { type: 'reasoning', text: parsed.text as string };
+				break;
+			case 'delta':
+				yield { type: 'delta', text: parsed.text as string };
+				break;
+			case 'summarizing':
+				yield { type: 'summarizing' };
+				break;
+			case 'tool_start':
+				yield {
+					type: 'tool_start',
+					id: parsed.id as string,
+					tool: parsed.tool as string,
+					arguments: parsed.arguments
+				};
+				break;
+			case 'tool_result':
+				yield {
+					type: 'tool_result',
+					id: parsed.id as string,
+					tool: parsed.tool as string,
+					status: parsed.status as 'ok' | 'error',
+					summary: (parsed.summary as string | null) ?? null,
+					duration_ms: parsed.duration_ms as number,
+					citations: (parsed.citations as CitationEntry[] | undefined) ?? [],
+					data: parsed.data
+				};
+				break;
+			case 'answer_reset':
+				yield { type: 'answer_reset' };
+				break;
+			case 'citations':
+				yield {
+					type: 'citations',
+					entries: (parsed.entries as CitationEntry[] | undefined) ?? [],
+					used: (parsed.used as string[] | undefined) ?? [],
+					unknown: (parsed.unknown as string[] | undefined) ?? []
+				};
+				break;
+			case 'verifying':
+				yield { type: 'verifying' };
+				break;
+			case 'verification':
+				yield { type: 'verification', report: parsed.report as VerificationReport };
+				break;
+			case 'done':
+				yield { type: 'done', message: parsed.message as Message };
+				break;
+			case 'error':
+				yield { type: 'error', code: parsed.code as string, message: parsed.message as string };
+				break;
+			case 'recipe_step':
+				yield {
+					type: 'recipe_step',
+					recipe: parsed.recipe as string,
+					step: parsed.step as string,
+					index: parsed.index as number,
+					total: parsed.total as number,
+					status: parsed.status as 'running' | 'done' | 'failed' | 'skipped',
+					detail: (parsed.detail as string | null) ?? null
+				};
 				break;
 			default:
 				break;

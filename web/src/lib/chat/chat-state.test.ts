@@ -7,7 +7,8 @@ import {
 	loadMessages,
 	messageCitations,
 	messageToolRuns,
-	messageVerification
+	messageVerification,
+	recipeProgress
 } from './chat-state';
 import type { CitationEntry, Message, VerificationReport } from '../api/types';
 
@@ -77,7 +78,8 @@ describe('applyEvent', () => {
 			used: [],
 			unknown: [],
 			verification: null,
-			phase: 'thinking'
+			phase: 'thinking',
+			recipeSteps: []
 		});
 		expect(next.status).toBe('streaming');
 	});
@@ -251,6 +253,168 @@ describe('applyEvent', () => {
 
 		expect(state.messages).toHaveLength(1);
 		expect(state.error).toBe('Fehler');
+	});
+
+	it('collects recipe steps in order and sets the recipe phase', () => {
+		let state = started();
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'plan_queries',
+			index: 0,
+			total: 3,
+			status: 'done',
+			detail: null
+		});
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'search',
+			index: 1,
+			total: 3,
+			status: 'running',
+			detail: null
+		});
+
+		expect(state.pending?.phase).toBe('recipe');
+		expect(state.pending?.recipeSteps).toEqual([
+			{ step: 'plan_queries', index: 0, total: 3, status: 'done', detail: null },
+			{ step: 'search', index: 1, total: 3, status: 'running', detail: null }
+		]);
+	});
+
+	it('updates an existing recipe step in place rather than duplicating it', () => {
+		let state = started();
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'search',
+			index: 1,
+			total: 3,
+			status: 'running',
+			detail: null
+		});
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'search',
+			index: 1,
+			total: 3,
+			status: 'done',
+			detail: '5 Treffer'
+		});
+
+		expect(state.pending?.recipeSteps).toEqual([
+			{ step: 'search', index: 1, total: 3, status: 'done', detail: '5 Treffer' }
+		]);
+	});
+
+	it('inserts an out-of-order recipe step at its own index position', () => {
+		let state = started();
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'select',
+			index: 2,
+			total: 3,
+			status: 'done',
+			detail: null
+		});
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'plan_queries',
+			index: 0,
+			total: 3,
+			status: 'done',
+			detail: null
+		});
+
+		expect(state.pending?.recipeSteps.map((s) => s.step)).toEqual(['plan_queries', 'select']);
+	});
+
+	it('ignores a recipe_step event when there is no pending message', () => {
+		const state = applyEvent(createInitialChatState(), {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'plan_queries',
+			index: 0,
+			total: 3,
+			status: 'running',
+			detail: null
+		});
+
+		expect(state.pending).toBeNull();
+	});
+});
+
+describe('recipeProgress', () => {
+	it('reports zero progress with no pending message', () => {
+		expect(recipeProgress(null)).toEqual({ done: 0, total: 0, current: null });
+	});
+
+	it('reports zero progress before any recipe step has arrived', () => {
+		const state = started();
+		expect(recipeProgress(state.pending)).toEqual({ done: 0, total: 0, current: null });
+	});
+
+	it('counts done and skipped steps as done and reports the running step as current', () => {
+		let state = started();
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'plan_queries',
+			index: 0,
+			total: 3,
+			status: 'done',
+			detail: null
+		});
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'search',
+			index: 1,
+			total: 3,
+			status: 'skipped',
+			detail: 'übersprungen'
+		});
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'select',
+			index: 2,
+			total: 3,
+			status: 'running',
+			detail: null
+		});
+
+		const progress = recipeProgress(state.pending);
+		expect(progress.done).toBe(2);
+		expect(progress.total).toBe(3);
+		expect(progress.current).toEqual({
+			step: 'select',
+			index: 2,
+			total: 3,
+			status: 'running',
+			detail: null
+		});
+	});
+
+	it('falls back to the last step as current once every step has finished', () => {
+		let state = started();
+		state = applyEvent(state, {
+			type: 'recipe_step',
+			recipe: 'literature_review',
+			step: 'plan_queries',
+			index: 0,
+			total: 1,
+			status: 'done',
+			detail: null
+		});
+
+		const progress = recipeProgress(state.pending);
+		expect(progress.done).toBe(1);
+		expect(progress.current?.step).toBe('plan_queries');
 	});
 });
 
