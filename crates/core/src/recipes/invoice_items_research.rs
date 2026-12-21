@@ -351,7 +351,8 @@ fn tax_status_wording(tax: TaxStatus) -> &'static str {
 struct AnalysisDecision {
     #[serde(default)]
     positions: Vec<PositionDraft>,
-    #[serde(default)]
+    // Required on purpose: a reply in some other structure must fail to
+    // parse and be asked for again, not read as "no details".
     mandatory_details: Vec<MandatoryDraft>,
     #[serde(default)]
     notes: Vec<NoteDraft>,
@@ -404,11 +405,40 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
+/// Pulls every citation label (`S` followed by digits) out of one
+/// reference as the model wrote it. Models rarely return the bare label:
+/// `[S3]`, `S3 (UStG § 14 Abs. 4)` and `S1, S2` in a single string all
+/// occur.
+fn labels_in(reference: &str) -> Vec<String> {
+    let chars: Vec<char> = reference.chars().collect();
+    let mut labels = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let starts_label = (chars[i] == 'S' || chars[i] == 's')
+            && (i == 0 || !chars[i - 1].is_alphanumeric())
+            && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit());
+        if starts_label {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_ascii_digit() {
+                j += 1;
+            }
+            if chars.get(j).is_none_or(|c| !c.is_alphanumeric()) {
+                let digits: String = chars[i + 1..j].iter().collect();
+                labels.push(format!("S{digits}"));
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    labels
+}
+
 fn sanitize_refs(refs: &[String], known_labels: &HashSet<String>) -> Vec<String> {
     dedupe_preserve_order(
         refs.iter()
-            .filter(|r| known_labels.contains(r.as_str()))
-            .cloned()
+            .flat_map(|r| labels_in(r))
+            .filter(|label| known_labels.contains(label.as_str()))
             .collect(),
     )
 }
@@ -861,6 +891,7 @@ pub async fn run(
             Ok(decision) => decision,
             Err(err) => return fail_model_unreachable(&events, 3, &err).await,
         };
+        tracing::debug!(?decision, "second analysis attempt");
         sanitized = sanitize_analysis(decision, &known_labels);
         if sanitized.mandatory_details.is_empty() {
             let message =
@@ -1206,6 +1237,16 @@ mod tests {
         let chunks = vec![chunk("c1", "§ 33", "Text ohne Absatznummer.")];
         let found = find_chunk(&chunks, &Need::Exact("§ 33".to_string())).unwrap();
         assert_eq!(found.id, "c1");
+    }
+
+    #[test]
+    fn labels_are_found_in_the_forms_models_actually_write() {
+        assert_eq!(labels_in("S3"), vec!["S3"]);
+        assert_eq!(labels_in("[S3]"), vec!["S3"]);
+        assert_eq!(labels_in("S3 (UStG § 14 Abs. 4)"), vec!["S3"]);
+        assert_eq!(labels_in("s1, S12"), vec!["S1", "S12"]);
+        assert!(labels_in("UStG § 14 Abs. 4").is_empty());
+        assert!(labels_in("USS3 S4a").is_empty());
     }
 
     #[test]

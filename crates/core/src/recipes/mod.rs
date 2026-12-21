@@ -94,9 +94,10 @@ pub(crate) async fn wait_for_asset_version(
 /// previous (invalid) reply and the validation problem back.
 const MAX_DECIDE_ATTEMPTS: usize = 3;
 
-/// One model call that must come back as JSON matching `schema` (only
-/// used to steer the prompt; validation itself is just "did `T` deserialize
-/// from it", not full JSON Schema validation). Retries up to twice,
+/// One model call that must come back as JSON matching `schema`. The
+/// schema binds the reply where the model supports that and is shown in
+/// the prompt in any case; validation on our side is "did `T` deserialize
+/// from it", not full JSON Schema validation. Retries up to twice,
 /// showing the model its own invalid reply and asking again, before
 /// giving up.
 pub async fn decide<T: DeserializeOwned>(
@@ -107,12 +108,22 @@ pub async fn decide<T: DeserializeOwned>(
     user: &str,
     schema: &Value,
 ) -> Result<T, RecipeError> {
+    // A model that supports it is bound to the schema itself: left to a
+    // plain "answer in JSON", models invent their own structure and key
+    // names. Every model additionally sees the schema in the prompt.
     let response_format = if capabilities.map(|c| c.json_schema).unwrap_or(false) {
-        Some(serde_json::json!({ "type": "json_object" }))
+        Some(serde_json::json!({
+            "type": "json_schema",
+            "json_schema": { "name": "decision", "strict": true, "schema": schema }
+        }))
     } else {
         None
     };
 
+    let system = format!(
+        "{system}\n\nAntworte ausschließlich mit einem JSON-Objekt, das genau diesem Schema \
+         entspricht (dieselben Schlüssel, keine weiteren): {schema}"
+    );
     let mut messages = vec![
         ChatMessage::new(Role::System, system),
         ChatMessage::new(Role::User, user),
@@ -131,6 +142,7 @@ pub async fn decide<T: DeserializeOwned>(
             .chat(request)
             .await
             .map_err(|e| RecipeError::Llm(e.to_string()))?;
+        tracing::debug!(attempt, reply = %response.content, "recipe decision reply");
 
         if let Some(value) =
             extract_json(&response.content).and_then(|v| serde_json::from_value::<T>(v).ok())
