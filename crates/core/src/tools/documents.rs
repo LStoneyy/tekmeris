@@ -665,6 +665,7 @@ impl Tool for AddSlideTool {
             "minimum": 0,
             "description": "Position, nach der die neue Folie eingefügt wird; 0 fügt sie als erste Folie ein."
         });
+        properties["note"] = json!({ "type": "string" });
         ToolSpec {
             name: "add_slide",
             description: "Fügt einem Foliensatz eine neue Folie an der angegebenen Position hinzu."

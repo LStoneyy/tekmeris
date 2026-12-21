@@ -266,6 +266,10 @@ impl OfficeEngine for OfficeCliEngine {
             .map_err(|e| RenderError::Io(e.to_string()))?;
 
         let result = self.build_pptx_in(&work_dir, &program, outline).await;
+        if result.is_err() {
+            // Whatever step failed, never leave a resident process behind.
+            self.close_best_effort(&program, &work_dir).await;
+        }
         let _ = tokio::fs::remove_dir_all(&work_dir).await;
         result
     }
@@ -584,7 +588,8 @@ exit 0
 
         let calls = std::fs::read_to_string(&log).unwrap();
         let lines: Vec<&str> = calls.lines().collect();
-        assert_eq!(lines, vec!["create", "batch", "close"]);
+        // One close right after the batch, one more on the error path.
+        assert_eq!(lines, vec!["create", "batch", "close", "close"]);
     }
 
     #[tokio::test]
@@ -661,23 +666,32 @@ exit 0
         let tmp = tempfile::tempdir().unwrap();
         let work = tmp.path().join("work");
         std::fs::create_dir_all(&work).unwrap();
+        let log = tmp.path().join("calls.log");
         let script = write_officecli_script(
             tmp.path(),
-            r#"
+            &format!(
+                r#"
+echo "$1" >> {}
 case "$1" in
-  create) echo "PK-fake" > deck.pptx; echo '{"success": true}' ;;
-  batch) echo '{"success": true, "data": {"summary": {"failed": 0}}}' ;;
-  close) echo '{"success": true}' ;;
-  validate) echo '{"success": true}' ;;
+  create) echo "PK-fake" > deck.pptx; echo '{{"success": true}}' ;;
+  batch) echo '{{"success": true, "data": {{"summary": {{"failed": 0}}}}}}' ;;
+  close) echo '{{"success": true}}' ;;
+  validate) echo '{{"success": true}}' ;;
   view) printf '<svg><script>alert(1)</script></svg>' ;;
 esac
 exit 0
 "#,
+                log.display()
+            ),
         );
 
         let engine = engine(script, &work);
         let err = engine.build_pptx(&outline()).await.unwrap_err();
         assert!(matches!(err, RenderError::Office(_)));
+
+        // A failure after the regular close still ends with a close.
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.lines().last(), Some("close"));
     }
 
     #[test]
