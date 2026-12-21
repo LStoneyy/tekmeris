@@ -195,7 +195,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Literatur suchen" class="max-w-2xl" data-testid="literature-dialog">
+<Dialog bind:open title="Literatur suchen" size="lg" data-testid="literature-dialog">
 	<Tabs {tabs} bind:value={tab} class="mb-4" />
 
 	{#if tab === 'literature'}

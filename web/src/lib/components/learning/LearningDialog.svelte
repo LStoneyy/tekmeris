@@ -384,7 +384,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Lernen" class="max-w-2xl" data-testid="learning-dialog">
+<Dialog bind:open title="Lernen" size="lg" data-testid="learning-dialog">
 	<Tabs {tabs} bind:value={tab} class="mb-4" />
 
 	{#if tab === 'notes'}

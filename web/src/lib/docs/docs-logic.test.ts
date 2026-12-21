@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	assetKindLabel,
 	assetStatusLabel,
+	hasPdfOutput,
 	isKindDisabled,
 	isManuallyCreatableKind,
 	pageOrSlideLabel,
@@ -82,6 +83,18 @@ describe('versionHasPreviews', () => {
 
 	it('is false when preview_count is zero', () => {
 		expect(versionHasPreviews('typst', version({ preview_count: 0 }))).toBe(false);
+	});
+});
+
+describe('hasPdfOutput', () => {
+	it('is true for typst and latex', () => {
+		expect(hasPdfOutput('typst')).toBe(true);
+		expect(hasPdfOutput('latex')).toBe(true);
+	});
+
+	it('is false for pptx and docx', () => {
+		expect(hasPdfOutput('pptx')).toBe(false);
+		expect(hasPdfOutput('docx')).toBe(false);
 	});
 });
 

@@ -14,6 +14,7 @@
 	import {
 		assetKindLabel,
 		assetStatusLabel,
+		hasPdfOutput,
 		pageOrSlideLabel,
 		shouldPollAsset,
 		sortVersionsDesc,
@@ -348,12 +349,7 @@
 	}
 </script>
 
-<Dialog
-	bind:open
-	title={detail?.asset.title ?? 'Dokument'}
-	class="max-w-3xl"
-	data-testid="document-dialog"
->
+<Dialog bind:open title={detail?.asset.title ?? 'Dokument'} size="xl" data-testid="document-dialog">
 	{#if loading && !detail}
 		<p class="text-sm text-muted-foreground">Lädt …</p>
 	{:else if loadError}
@@ -396,7 +392,7 @@
 					{assetKindLabel(detail.asset.kind)} · {assetStatusLabel(detail.asset.status)}
 				</p>
 			</div>
-			<div class="flex shrink-0 items-center gap-2">
+			<div class="flex shrink-0 flex-wrap items-center gap-2">
 				<Select
 					aria-label="Version"
 					data-testid="document-version"
@@ -417,11 +413,32 @@
 					{/each}
 				</Select>
 				{#if outputUrl}
-					<a href={outputUrl} download={downloadFilename()} data-testid="document-download">
+					<a
+						href={outputUrl}
+						download={downloadFilename()}
+						class="whitespace-nowrap"
+						data-testid="document-download"
+					>
 						Herunterladen
 					</a>
+					{#if hasPdfOutput(detail.asset.kind)}
+						<a
+							href={outputUrl}
+							target="_blank"
+							rel="noopener"
+							class="whitespace-nowrap"
+							data-testid="document-open-tab"
+						>
+							In neuem Tab öffnen
+						</a>
+					{/if}
 				{/if}
-				<Button variant="danger" onclick={confirmDelete} data-testid="document-delete">
+				<Button
+					variant="danger"
+					class="whitespace-nowrap"
+					onclick={confirmDelete}
+					data-testid="document-delete"
+				>
 					Löschen
 				</Button>
 			</div>
@@ -442,7 +459,7 @@
 						<iframe
 							src={outputUrl}
 							title={detail.asset.title}
-							class="h-[60vh] w-full rounded-md border border-border"
+							class="h-[65vh] w-full rounded-md border border-border"
 						></iframe>
 					{:else}
 						<p class="text-sm text-muted-foreground">Keine Ausgabedatei vorhanden.</p>
@@ -452,12 +469,14 @@
 						{#if previewError}
 							<p class="text-sm text-warning" role="alert">{previewError}</p>
 						{:else if previewUrl}
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- object URL for a fetched blob, not a route -->
-							<img
-								src={previewUrl}
-								alt={detail.asset.title}
-								class="max-h-[55vh] w-auto rounded-md border border-border bg-background"
-							/>
+							<div class="flex h-[65vh] w-full items-center justify-center overflow-hidden">
+								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- object URL for a fetched blob, not a route -->
+								<img
+									src={previewUrl}
+									alt={detail.asset.title}
+									class="max-h-full max-w-full rounded-md border border-border bg-background object-contain"
+								/>
+							</div>
 						{/if}
 						<div class="flex items-center gap-3">
 							<Button
@@ -495,7 +514,7 @@
 						rows="16"
 						spellcheck="false"
 						data-testid="document-source"
-						class="w-full rounded-md border border-border bg-background p-3 font-mono text-xs text-foreground"
+						class="h-[55vh] w-full rounded-md border border-border bg-background p-3 font-mono text-xs text-foreground"
 					></textarea>
 					<div class="mt-2 flex flex-wrap items-end gap-2">
 						<div class="flex-1">

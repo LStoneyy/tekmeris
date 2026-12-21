@@ -3,6 +3,7 @@ import {
 	sourceStatusLabel,
 	sourceKindLabel,
 	sourceSubtitle,
+	formatSourceAuthors,
 	acceptedUploadTypes,
 	validateUpload,
 	validateWebUrl,
@@ -78,6 +79,45 @@ describe('sourceSubtitle', () => {
 
 	it('falls back to just the chunk count without authors or year', () => {
 		expect(sourceSubtitle(source({ chunk_count: 3 }))).toBe('3 Abschnitte');
+	});
+
+	it('formats structured author objects from a literature import', () => {
+		const result = sourceSubtitle(
+			source({
+				authors: [
+					{ family: 'Müller', given: 'Anna' },
+					{ family: 'Schmidt', given: null }
+				],
+				year: 2026,
+				chunk_count: 1
+			})
+		);
+		expect(result).toBe('Anna Müller, Schmidt, 2026 · 1 Abschnitt');
+	});
+});
+
+describe('formatSourceAuthors', () => {
+	it('joins plain name strings with commas', () => {
+		expect(formatSourceAuthors(['Müller', 'Schmidt'])).toBe('Müller, Schmidt');
+	});
+
+	it('formats a structured author as "Given Family"', () => {
+		expect(formatSourceAuthors([{ family: 'Müller', given: 'Anna' }])).toBe('Anna Müller');
+	});
+
+	it('falls back to just the family name without a given name', () => {
+		expect(formatSourceAuthors([{ family: 'Müller', given: null }])).toBe('Müller');
+		expect(formatSourceAuthors([{ family: 'Müller' }])).toBe('Müller');
+	});
+
+	it('mixes plain strings and structured authors', () => {
+		expect(formatSourceAuthors(['Müller', { family: 'Schmidt', given: 'Jan' }])).toBe(
+			'Müller, Jan Schmidt'
+		);
+	});
+
+	it('shortens more than three authors to the first author plus "et al."', () => {
+		expect(formatSourceAuthors(['Erste', 'Zweite', 'Dritte', 'Vierte'])).toBe('Erste et al.');
 	});
 });
 

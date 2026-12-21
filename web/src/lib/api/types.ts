@@ -63,12 +63,18 @@ export type SourceKind =
 
 export type SourceStatus = 'pending' | 'processing' | 'ready' | 'failed';
 
+// Imported sources (uploads, web, law, …) carry plain author name strings;
+// sources brought in via literature search carry structured
+// `{ family, given }` records instead, so a source's authors can mix
+// either shape.
+export type SourceAuthor = string | { family: string; given?: string | null };
+
 export type Source = {
 	id: string;
 	project_id: string;
 	kind: SourceKind;
 	title: string;
-	authors: string[] | null;
+	authors: SourceAuthor[] | null;
 	year: number | null;
 	doi: string | null;
 	url: string | null;
@@ -114,7 +120,7 @@ export type SearchHitSource = {
 	id: string;
 	title: string;
 	kind: SourceKind;
-	authors: string[] | null;
+	authors: SourceAuthor[] | null;
 	year: number | null;
 	url: string | null;
 };

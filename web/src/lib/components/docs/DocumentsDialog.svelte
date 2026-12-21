@@ -198,7 +198,7 @@
 	}
 </script>
 
-<Dialog bind:open title="Dokumente" class="max-w-2xl" data-testid="documents-dialog">
+<Dialog bind:open title="Dokumente" size="lg" data-testid="documents-dialog">
 	<div class="space-y-3">
 		<div class="flex items-center justify-between">
 			<h3 class="text-sm font-semibold">

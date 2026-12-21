@@ -67,6 +67,13 @@ export function versionNoteLabel(version: Pick<AssetVersion, 'note'>): string {
 	return version.note && version.note.trim().length > 0 ? version.note : 'Ohne Notiz';
 }
 
+// Whether a version's output file is itself a PDF, i.e. can be shown in an
+// iframe or opened directly in a new tab: true for typst and latex, false
+// for pptx (a .pptx file) and docx.
+export function hasPdfOutput(kind: AssetKind): boolean {
+	return kind === 'typst' || kind === 'latex';
+}
+
 // Whether a kind can be picked when creating a document from scratch
 // ("Neues Dokument" only ever offers typst/latex; pptx and docx are
 // created exclusively via a recipe or a document tool).

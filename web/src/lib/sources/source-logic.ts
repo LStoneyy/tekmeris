@@ -1,4 +1,4 @@
-import type { Source, SourceKind, SourceStatus } from '../api/types';
+import type { Source, SourceAuthor, SourceKind, SourceStatus } from '../api/types';
 
 const STATUS_LABELS: Record<SourceStatus, string> = {
 	pending: 'Wartet',
@@ -35,6 +35,29 @@ function hostnameOf(url: string): string | null {
 	}
 }
 
+const MAX_SOURCE_AUTHORS = 3;
+
+// `authors` from the API mixes plain name strings (imported files, web,
+// law, …) with `{ family, given }` records (literature-search imports);
+// format each entry the same way regardless of shape.
+function formatSourceAuthor(author: SourceAuthor): string {
+	if (typeof author === 'string') {
+		return author;
+	}
+	const given = author.given?.trim();
+	return given ? `${given} ${author.family}` : author.family;
+}
+
+// Beyond three authors this shortens to the first author plus "et al.",
+// the usual academic shorthand for a long author list.
+export function formatSourceAuthors(authors: SourceAuthor[]): string {
+	const names = authors.map(formatSourceAuthor);
+	if (names.length > MAX_SOURCE_AUTHORS) {
+		return `${names[0]} et al.`;
+	}
+	return names.join(', ');
+}
+
 export function sourceSubtitle(source: Source): string {
 	const parts: string[] = [];
 
@@ -44,7 +67,7 @@ export function sourceSubtitle(source: Source): string {
 			parts.push(host);
 		}
 	} else if (source.authors && source.authors.length > 0) {
-		parts.push(source.authors.join(', '));
+		parts.push(formatSourceAuthors(source.authors));
 	}
 
 	if (source.year) {

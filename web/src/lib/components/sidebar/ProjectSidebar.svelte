@@ -309,7 +309,7 @@
 	{/snippet}
 </Dialog>
 
-<Dialog bind:open={settingsOpen} title="Projekteinstellungen" class="max-w-lg">
+<Dialog bind:open={settingsOpen} title="Projekteinstellungen" size="lg">
 	<div class="space-y-3">
 		<div>
 			<Label for="settings-name">Name</Label>

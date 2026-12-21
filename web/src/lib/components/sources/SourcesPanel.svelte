@@ -163,14 +163,15 @@
 		<PassageViewer {store} />
 	{/if}
 
-	<div class="flex items-center justify-between">
+	<div class="flex flex-wrap items-center justify-between gap-2">
 		<h2 class="text-sm font-semibold">
 			Quellen <span class="text-muted-foreground">({store.sources.length})</span>
 		</h2>
 		{#if projectId}
-			<div class="flex gap-2">
+			<div class="flex flex-wrap gap-2">
 				<Button
 					variant="secondary"
+					class="whitespace-nowrap"
 					onclick={() => (literatureOpen = true)}
 					data-testid="literature-open"
 				>
@@ -178,6 +179,7 @@
 				</Button>
 				<Button
 					variant="secondary"
+					class="whitespace-nowrap"
 					onclick={() => (learningOpen = true)}
 					data-testid="open-learning"
 				>
@@ -185,6 +187,7 @@
 				</Button>
 				<Button
 					variant="secondary"
+					class="whitespace-nowrap"
 					onclick={() => (documentsOpen = true)}
 					data-testid="open-documents"
 				>

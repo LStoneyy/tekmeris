@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
-	import { fetchAssetVersionPreview, getAsset } from '#lib/api/client.ts';
+	import { fetchAssetVersionOutput, fetchAssetVersionPreview, getAsset } from '#lib/api/client.ts';
 	import type { AssetRenderStatus, MessageAsset } from '#lib/api/types.ts';
 	import { assetKindLabel, assetStatusLabel, versionHasPreviews } from '#lib/docs/docs-logic.ts';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -26,6 +26,8 @@
 	let errorText: string | null = $state(null);
 	let previewUrl: string | null = $state(null);
 	let previewLoaded = false;
+	let pdfUrl: string | null = $state(null);
+	let pdfLoaded = false;
 	let pollHandle: ReturnType<typeof setInterval> | undefined;
 
 	async function refresh(): Promise<void> {
@@ -46,6 +48,18 @@
 				} catch {
 					// No preview available (e.g. the file went missing); the
 					// card still shows the status badge and "Öffnen".
+				}
+			}
+			// LaTeX has no page previews (it only ever renders to a PDF), so
+			// the card embeds the PDF itself instead of a page-1 preview.
+			if (status === 'ready' && !pdfLoaded && asset.kind === 'latex') {
+				pdfLoaded = true;
+				try {
+					const blob = await fetchAssetVersionOutput(asset.asset_id, version.version);
+					pdfUrl = URL.createObjectURL(blob);
+				} catch {
+					// No output available; the card falls back to the status
+					// badge and "Öffnen".
 				}
 			}
 		} catch {
@@ -79,6 +93,9 @@
 		stopPolling();
 		if (previewUrl) {
 			URL.revokeObjectURL(previewUrl);
+		}
+		if (pdfUrl) {
+			URL.revokeObjectURL(pdfUrl);
 		}
 	});
 </script>
@@ -116,12 +133,21 @@
 			data-testid="asset-card-preview"
 		/>
 	{:else if asset.kind === 'latex' && status === 'ready'}
-		<div
-			class="mt-2 flex h-16 items-center justify-center rounded-md border border-border text-xs text-muted-foreground"
-			data-testid="asset-card-preview"
-		>
-			PDF öffnen
-		</div>
+		{#if pdfUrl}
+			<iframe
+				src={`${pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+				title={asset.title}
+				class="mt-2 h-80 w-full rounded-md border border-border"
+				data-testid="asset-card-pdf"
+			></iframe>
+		{:else}
+			<div
+				class="mt-2 flex h-16 items-center justify-center rounded-md border border-border text-xs text-muted-foreground"
+				data-testid="asset-card-preview"
+			>
+				PDF öffnen
+			</div>
+		{/if}
 	{/if}
 
 	<div class="mt-2">

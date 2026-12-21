@@ -31,6 +31,22 @@ test.describe('Dokumente', () => {
 		await expect(viewer).toBeVisible();
 		await expect(viewer.getByTestId('document-tab-source')).toBeVisible();
 
+		// --- Dialog ist zentriert, breit genug und bietet den PDF-Link -----
+
+		const viewerBox = await viewer.boundingBox();
+		expect(viewerBox).not.toBeNull();
+		if (viewerBox) {
+			const viewportSize = page.viewportSize();
+			expect(viewportSize).not.toBeNull();
+			if (viewportSize) {
+				const viewerCenter = viewerBox.x + viewerBox.width / 2;
+				const viewportCenter = viewportSize.width / 2;
+				expect(Math.abs(viewerCenter - viewportCenter)).toBeLessThan(2);
+			}
+			expect(viewerBox.width).toBeGreaterThan(700);
+		}
+		await expect(viewer.getByTestId('document-open-tab')).toHaveCount(1);
+
 		await viewer.getByRole('tab', { name: 'Vorschau' }).click();
 		await expect(viewer.getByTestId('document-page')).toHaveText('Seite 1 von 1');
 
