@@ -43,7 +43,7 @@ Stand: 2026-12-20
 │  ├─ Agent-Harness: Modi, Rezepte, JSON-Schema,       │      │ OpenAI-kompatibel        │
 │  │   Prüfschritt für Belege                          │      └──────────────────────────┘
 │  ├─ Retrieval: SQLite FTS5 + sqlite-vec,             │      ┌──────────────────────────┐
-│  │   fastembed (Embeddings + Reranker)               │─────▶│ MCP-Werkzeuge            │
+│  │   Embeddings über externen Dienst                 │─────▶│ MCP-Werkzeuge            │
 │  ├─ Werkzeuge im Kern: Typst, Tectonic, Hayagriva,   │      │ Docling (PDF/OCR)        │
 │  │   Web-Fetch, Literatur-APIs, Zotero, Such-Adapter │      │ OfficeCLI (.docx/.pptx)  │
 │  └─ MCP-Client (rmcp)                                │      │ später: E-Rechnung       │
