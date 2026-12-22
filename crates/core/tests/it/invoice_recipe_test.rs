@@ -251,6 +251,16 @@ async fn happy_path_kleinunternehmer_inland_business_runs_every_step_and_cites_t
         entries.iter().any(|e| e["label"] == "S1"),
         "entries were: {entries:?}"
     );
+
+    // A chat that starts with a recipe is named after the request.
+    let chat = tekmeris_core::db::chats::get(&app.state.pool, &chat_id)
+        .await
+        .unwrap();
+    assert!(
+        chat.title.as_deref().is_some_and(|t| !t.trim().is_empty()),
+        "title was: {:?}",
+        chat.title
+    );
 }
 
 #[tokio::test]

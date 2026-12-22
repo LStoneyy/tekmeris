@@ -303,6 +303,7 @@ pub async fn literature_review(
         None,
     )
     .await?;
+    title_untitled_chat(&state, &chat_id, &user_message.content).await?;
     let user_message_response = MessageResponse::from(user_message);
 
     let cancel_token = tokio_util::sync::CancellationToken::new();
@@ -456,6 +457,7 @@ pub async fn thesis_scaffold(
         None,
     )
     .await?;
+    title_untitled_chat(&state, &chat_id, &user_message.content).await?;
     let user_message_response = MessageResponse::from(user_message);
 
     let cancel_token = tokio_util::sync::CancellationToken::new();
@@ -600,6 +602,7 @@ pub async fn slides_from_outline(
         None,
     )
     .await?;
+    title_untitled_chat(&state, &chat_id, &user_message.content).await?;
     let user_message_response = MessageResponse::from(user_message);
 
     let cancel_token = tokio_util::sync::CancellationToken::new();
@@ -750,6 +753,7 @@ pub async fn invoice_items_research(
         None,
     )
     .await?;
+    title_untitled_chat(&state, &chat_id, &user_message.content).await?;
     let user_message_response = MessageResponse::from(user_message);
 
     let cancel_token = tokio_util::sync::CancellationToken::new();
@@ -854,4 +858,23 @@ pub async fn invoice_items_research(
     };
 
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+/// A chat that starts with a recipe gets its title from the recipe's
+/// request line, like a chat that starts with an ordinary message.
+async fn title_untitled_chat(
+    state: &AppState,
+    chat_id: &str,
+    content: &str,
+) -> Result<(), ApiError> {
+    let untitled = chats::get(&state.pool, chat_id)
+        .await?
+        .title
+        .is_none_or(|title| title.trim().is_empty());
+    if untitled {
+        let title = crate::api::messages::derive_title(content);
+        if !title.is_empty() {
+            chats::set_title(&state.pool, chat_id, &title).await?;
+        }
+    }
+    Ok(())
 }
