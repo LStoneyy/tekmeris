@@ -14,10 +14,6 @@ fn main() {
 /// pointing at the script. A `release` build never gets a placeholder,
 /// so a release bundle can't silently ship a non-functional empty binary.
 fn ensure_external_bin_placeholders() {
-    if std::env::var("PROFILE").as_deref() == Ok("release") {
-        return;
-    }
-
     let Ok(target) = std::env::var("TARGET") else {
         return;
     };
@@ -26,6 +22,20 @@ fn ensure_external_bin_placeholders() {
     };
 
     let binaries_dir = std::path::Path::new(&manifest_dir).join("binaries");
+    if std::env::var("PROFILE").as_deref() == Ok("release") {
+        // A placeholder left behind by a development build must never end
+        // up in a release bundle.
+        for name in ["tectonic", "officecli"] {
+            let path = binaries_dir.join(format!("{name}-{target}"));
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                panic!(
+                    "{} is an empty placeholder; run scripts/fetch-tools.sh first",
+                    path.display()
+                );
+            }
+        }
+        return;
+    }
     if let Err(err) = std::fs::create_dir_all(&binaries_dir) {
         println!(
             "cargo:warning=could not create {}: {err}",

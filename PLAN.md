@@ -235,20 +235,20 @@ Jede Phase endet mit einem prüfbaren Ergebnis. Die Phasen in Reihenfolge abarbe
 
 ### Phase 4 – Dokumente und Folien
 
-- [ ] Assets mit Versionen, Vorschau-Panel
-- [ ] LaTeX über Tectonic inkl. biber, Typst über typst-as-lib (SVG-Vorschau, PDF-Export)
-- [ ] Rezept `slides_from_outline`: Foliengliederung → Beamer, Touying oder .pptx
-- [ ] OfficeCLI als MCP-Werkzeug (Sidecar in der .app, Container auf dem Server) für .docx und .pptx, Vorschau über `view screenshot`
-- [ ] Bearbeitung per Chat („Folie 3 kürzer“) und direkt im Editor (Quelltext-Editor für LaTeX und Typst)
+- [x] Assets mit Versionen, Vorschau-Panel
+- [x] LaTeX über Tectonic inkl. biber, Typst über typst-as-lib (SVG-Vorschau, PDF-Export) (Bibliographie über biblatex mit bibtex statt biber, siehe `docs/adr/0010-latex-tectonic.md`)
+- [x] Rezept `slides_from_outline`: Foliengliederung → Beamer, Touying oder .pptx (Beamer und .pptx; Touying entfällt, siehe `docs/adr/0009-typst-bibliothek.md`)
+- [x] OfficeCLI als MCP-Werkzeug (Sidecar in der .app, Container auf dem Server) für .docx und .pptx, Vorschau über `view screenshot` (direkter Programmaufruf statt MCP, Vorschau als SVG, nur .pptx; siehe `docs/adr/0011-officecli-direkt.md`)
+- [x] Bearbeitung per Chat („Folie 3 kürzer“) und direkt im Editor (Quelltext-Editor für LaTeX und Typst)
 
 **Fertig, wenn:** Aus einem Projekt mit Quellen entstehen ein Hausarbeit-Gerüst als LaTeX-PDF mit Literaturverzeichnis und ein Foliensatz als .pptx. Beide werden im Chat als Vorschau angezeigt.
 
 ### Phase 5 – Rechnungspositionen und Recht
 
-- [ ] Bundesgesetze als XML von gesetze-im-internet.de laden, parsen, als Quellen mit Paragraph und Absatz indizieren und regelmäßig aktualisieren
-- [ ] Open Legal Data anbinden (REST-API oder MCP) für Urteile und Normen
-- [ ] Rezept `invoice_items_research`: Rahmendaten (Leistung, Kunde im In- oder Ausland, Steuerstatus) → Recherche in Normen und Web → Liste zulässiger Positionen und Pflichtangaben, jede mit Norm oder Quelle
-- [ ] Modus `legal`: Antworten mit Paragraph, Aktenzeichen oder URL und dauerhaftem Hinweis „keine Rechtsberatung“
+- [x] Bundesgesetze als XML von gesetze-im-internet.de laden, parsen, als Quellen mit Paragraph und Absatz indizieren und regelmäßig aktualisieren
+- [x] Open Legal Data anbinden (REST-API oder MCP) für Urteile und Normen
+- [x] Rezept `invoice_items_research`: Rahmendaten (Leistung, Kunde im In- oder Ausland, Steuerstatus) → Recherche in Normen und Web → Liste zulässiger Positionen und Pflichtangaben, jede mit Norm oder Quelle
+- [x] Modus `legal`: Antworten mit Paragraph, Aktenzeichen oder URL und dauerhaftem Hinweis „keine Rechtsberatung“
 
 **Fertig, wenn:** Für drei Beispielfälle (Kleinunternehmer, Regelbesteuerung, Leistung an Unternehmen im EU-Ausland) liefert Tekmeris die Positionen und Pflichtangaben mit korrekten Normverweisen.
 
