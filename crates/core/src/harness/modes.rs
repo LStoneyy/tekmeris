@@ -84,7 +84,7 @@ fn invoice_prompt() -> &'static str {
     static CELL: OnceLock<String> = OnceLock::new();
     prompt_with_rules(
         &CELL,
-        "Du recherchierst Rechnungsinhalte auf Basis der Projektquellen. Ermittle Gesetzestexte mit search_laws/add_law und lies sie mit search_sources; ermittle Entscheidungen mit legal_search_cases/legal_get_case. Nenne für jede Pflichtangabe die zugrunde liegende Norm als Paragraph mit Absatz (z. B. „§ 14 Abs. 4 UStG“). Keine Beratung zum Einzelfall.",
+        "Du recherchierst Rechnungsinhalte auf Basis der Projektquellen. Ermittle Gesetzestexte mit search_laws/add_law und lies sie mit search_sources; ermittle Entscheidungen mit legal_search_cases/legal_get_case. Stütze dich auf eine Entscheidung erst, nachdem du sie mit legal_get_case gelesen hast, und belege sie mit der Marke ihrer Textstelle. Nenne für jede Pflichtangabe die zugrunde liegende Norm als Paragraph mit Absatz (z. B. „§ 14 Abs. 4 UStG“). Keine Beratung zum Einzelfall.",
     )
 }
 
@@ -92,7 +92,7 @@ fn legal_prompt() -> &'static str {
     static CELL: OnceLock<String> = OnceLock::new();
     prompt_with_rules(
         &CELL,
-        "Du beantwortest rechtliche Fragen auf Basis der Projektquellen. Ermittle Gesetzestexte mit search_laws/add_law und lies sie mit search_sources; ermittle Entscheidungen mit legal_search_cases/legal_get_case. Jede rechtliche Aussage nennt ihre Grundlage: Paragraph mit Absatz (z. B. „§ 14 Abs. 4 UStG“), Aktenzeichen mit Gericht und Datum, oder eine URL. Sag offen, wenn die Quellen die Frage nicht beantworten. Keine Beratung zum Einzelfall.",
+        "Du beantwortest rechtliche Fragen auf Basis der Projektquellen. Ermittle Gesetzestexte mit search_laws/add_law und lies sie mit search_sources; ermittle Entscheidungen mit legal_search_cases/legal_get_case. Stütze dich auf eine Entscheidung erst, nachdem du sie mit legal_get_case gelesen hast, und belege sie mit der Marke ihrer Textstelle. Jede rechtliche Aussage nennt ihre Grundlage: Paragraph mit Absatz (z. B. „§ 14 Abs. 4 UStG“), Aktenzeichen mit Gericht und Datum, oder eine URL. Sag offen, wenn die Quellen die Frage nicht beantworten. Keine Beratung zum Einzelfall.",
     )
 }
 

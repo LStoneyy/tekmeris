@@ -261,12 +261,28 @@ export class WorkspaceStore {
 		this.sending = true;
 		this.chatErrorCode = null;
 
+		let sawTerminalEvent = false;
 		try {
 			for await (const event of open(session.controller.signal)) {
 				if (this.chatId !== chatId) {
 					return;
 				}
+				if (event.type === 'done' || event.type === 'error') {
+					sawTerminalEvent = true;
+				}
 				this.chat = applyEvent(this.chat, event);
+			}
+			if (!sawTerminalEvent && !session.aborted && this.chatId === chatId) {
+				// The connection ended without a done/error event: the chat
+				// would otherwise stay in status "streaming" forever.
+				this.chatErrorCode = null;
+				this.chat = {
+					...this.chat,
+					pending: null,
+					status: 'error',
+					error: 'Die Verbindung wurde beendet, bevor die Antwort vollständig war.'
+				};
+				return;
 			}
 			if (wasEmpty && this.chatId === chatId) {
 				await this.refreshChats();

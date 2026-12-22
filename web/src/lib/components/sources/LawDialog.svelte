@@ -25,6 +25,11 @@
 	let addingSlug: string | null = $state(null);
 	let addError: string | null = $state(null);
 
+	// Bumped on every search; a response is only applied if it is still
+	// the latest one requested, so a slower earlier search can't overwrite
+	// newer results.
+	let searchToken = 0;
+
 	$effect(() => {
 		if (open) {
 			query = '';
@@ -34,26 +39,37 @@
 			results = [];
 			addingSlug = null;
 			addError = null;
+			searchToken++;
 		}
 	});
 
 	async function handleSearch(): Promise<void> {
 		const trimmed = query.trim();
-		if (trimmed.length === 0) {
+		if (trimmed.length === 0 || searching) {
 			return;
 		}
+		const token = ++searchToken;
 		searching = true;
 		searchError = null;
 		addError = null;
 		try {
-			results = await searchLaws(trimmed);
+			const hits = await searchLaws(trimmed);
+			if (token !== searchToken) {
+				return;
+			}
+			results = hits;
 			searched = true;
 		} catch (error) {
+			if (token !== searchToken) {
+				return;
+			}
 			results = [];
 			searchError =
 				error instanceof ApiError ? error.message : 'Suche konnte nicht ausgeführt werden.';
 		} finally {
-			searching = false;
+			if (token === searchToken) {
+				searching = false;
+			}
 		}
 	}
 

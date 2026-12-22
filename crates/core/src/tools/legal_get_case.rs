@@ -1,7 +1,10 @@
 use async_trait::async_trait;
 use serde_json::json;
 
-use crate::harness::citations::{truncate_excerpt, DEFAULT_EXCERPT_CHAR_CAP};
+use crate::db::sources::{self, SourceRecord};
+use crate::harness::citations::{
+    format_excerpts, truncate_excerpt, CitationEntry, DEFAULT_EXCERPT_CHAR_CAP,
+};
 use crate::legal::store_case_document;
 
 use super::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
@@ -51,19 +54,52 @@ impl Tool for LegalGetCaseTool {
                 ToolError::Failed(format!("Entscheidung konnte nicht gespeichert werden: {e}"))
             })?;
 
-        let excerpt = truncate_excerpt(&doc.text, DEFAULT_EXCERPT_CHAR_CAP);
-        let content = format!(
-            "{}\nAktenzeichen: {}\nURL: {}\n\n{}",
+        let header = format!(
+            "{}\nAktenzeichen: {}\nURL: {}",
             source.title,
             doc.file_number.as_deref().unwrap_or("unbekannt"),
             doc.url,
-            excerpt
         );
 
+        let chunks = sources::list_chunks(&ctx.state.pool, &source.id, 0, 4)
+            .await
+            .map_err(|e| {
+                ToolError::Failed(format!("Entscheidung konnte nicht gelesen werden: {e}"))
+            })?;
+
+        if chunks.is_empty() {
+            let excerpt = truncate_excerpt(&doc.text, DEFAULT_EXCERPT_CHAR_CAP);
+            return Ok(ToolOutput {
+                content: format!("{header}\n\n{excerpt}"),
+                summary: format!("Entscheidung gelesen: {}", source.title),
+                citations: Vec::new(),
+                data: json!({
+                    "source_id": source.id,
+                    "url": doc.url,
+                    "file_number": doc.file_number,
+                    "ecli": doc.ecli,
+                }),
+            });
+        }
+
+        let mut registry = ctx.citations.lock().await;
+        let mut entries_with_text = Vec::with_capacity(chunks.len());
+        let mut citations = Vec::with_capacity(chunks.len());
+        for chunk in chunks {
+            let label = registry.label_for(&chunk.id, || citation_entry(&chunk, &source));
+            let entry = registry
+                .get(&label)
+                .cloned()
+                .expect("just registered above");
+            entries_with_text.push((entry.clone(), chunk.text));
+            citations.push(entry);
+        }
+        drop(registry);
+
         Ok(ToolOutput {
-            content,
+            content: format!("{header}\n\n{}", format_excerpts(&entries_with_text)),
             summary: format!("Entscheidung gelesen: {}", source.title),
-            citations: Vec::new(),
+            citations,
             data: json!({
                 "source_id": source.id,
                 "url": doc.url,
@@ -71,5 +107,19 @@ impl Tool for LegalGetCaseTool {
                 "ecli": doc.ecli,
             }),
         })
+    }
+}
+
+fn citation_entry(chunk: &sources::ChunkRecord, source: &SourceRecord) -> CitationEntry {
+    CitationEntry {
+        label: String::new(),
+        chunk_id: chunk.id.clone(),
+        source_id: source.id.clone(),
+        source_title: source.title.clone(),
+        source_kind: source.kind.clone(),
+        page_from: chunk.page_from,
+        page_to: chunk.page_to,
+        section: chunk.section.clone(),
+        url: source.url.clone(),
     }
 }

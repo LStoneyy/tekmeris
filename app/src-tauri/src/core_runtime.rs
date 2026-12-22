@@ -41,11 +41,14 @@ pub fn resolve_data_dir(app_data_dir: PathBuf, env_override: Option<String>) -> 
 /// Tauri places those next to the running executable, stripped of their
 /// target-triple suffix (e.g. `binaries/tectonic-aarch64-apple-darwin`
 /// becomes `tectonic` beside the app binary). Returns `None` when `dir`
-/// doesn't contain a file with that name, leaving the caller to fall back
-/// to searching `PATH`.
+/// doesn't contain a non-empty regular file with that name, leaving the
+/// caller to fall back to searching `PATH`. A 0-byte file is the
+/// placeholder `build.rs` writes for development builds, not a real
+/// binary, so it must not be returned either.
 pub fn resolve_bundled_tool(dir: &Path, name: &str) -> Option<PathBuf> {
     let candidate = dir.join(name);
-    candidate.is_file().then_some(candidate)
+    let len = std::fs::metadata(&candidate).ok().map(|m| m.len());
+    (candidate.is_file() && len.is_some_and(|len| len > 0)).then_some(candidate)
 }
 
 /// Builds the core `Config` for a single run of the embedded server.
@@ -116,11 +119,18 @@ mod tests {
     #[test]
     fn resolve_bundled_tool_finds_an_existing_file() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("tectonic"), []).unwrap();
+        std::fs::write(dir.path().join("tectonic"), b"#!/bin/sh\necho tectonic\n").unwrap();
         assert_eq!(
             resolve_bundled_tool(dir.path(), "tectonic"),
             Some(dir.path().join("tectonic"))
         );
+    }
+
+    #[test]
+    fn resolve_bundled_tool_returns_none_for_an_empty_placeholder_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tectonic"), []).unwrap();
+        assert_eq!(resolve_bundled_tool(dir.path(), "tectonic"), None);
     }
 
     #[test]

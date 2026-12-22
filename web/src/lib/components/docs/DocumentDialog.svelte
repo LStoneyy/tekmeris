@@ -55,6 +55,12 @@
 	let previewError: string | null = $state(null);
 	let outputUrl: string | null = $state(null);
 
+	// Bumped on every version/page change and on close; each async
+	// function below captures the value at its start and, after every
+	// await, bails out (revoking any blob URL it just created) if it no
+	// longer matches, so a stale response can never overwrite a newer one.
+	let requestToken = 0;
+
 	let sourceText = $state('');
 	let sourceLoading = $state(false);
 	let saving = $state(false);
@@ -116,11 +122,12 @@
 	}
 
 	async function selectVersion(version: number): Promise<void> {
+		const token = ++requestToken;
 		selectedVersion = version;
 		page = 1;
 		previewError = null;
 		revokeUrls();
-		await Promise.all([loadSource(version), loadOutputAndPreview(version)]);
+		await Promise.all([loadSource(version), loadOutputAndPreview(version, token)]);
 	}
 
 	async function loadSource(version: number): Promise<void> {
@@ -137,19 +144,27 @@
 		}
 	}
 
-	async function loadOutputAndPreview(version: number): Promise<void> {
+	async function loadOutputAndPreview(version: number, token: number): Promise<void> {
 		if (!assetId || !currentVersionHasOutput(version)) {
 			return;
 		}
 		try {
 			const blob = await fetchAssetVersionOutput(assetId, version);
-			outputUrl = URL.createObjectURL(blob);
+			const url = URL.createObjectURL(blob);
+			if (token !== requestToken) {
+				URL.revokeObjectURL(url);
+				return;
+			}
+			outputUrl = url;
 		} catch {
 			// The output can be missing for a version that failed to render;
 			// the preview tab falls back to the error box in that case.
 		}
+		if (token !== requestToken) {
+			return;
+		}
 		if (versionHasPreviewsForVersion(version)) {
-			await loadPreviewPage(version, 1);
+			await loadPreviewPage(version, 1, token);
 		}
 	}
 
@@ -162,7 +177,11 @@
 		return v ? versionHasPreviews(kind, v) : false;
 	}
 
-	async function loadPreviewPage(version: number, pageNumber: number): Promise<void> {
+	async function loadPreviewPage(
+		version: number,
+		pageNumber: number,
+		token: number
+	): Promise<void> {
 		if (!assetId) {
 			return;
 		}
@@ -173,8 +192,16 @@
 		}
 		try {
 			const blob = await fetchAssetVersionPreview(assetId, version, pageNumber);
-			previewUrl = URL.createObjectURL(blob);
+			const url = URL.createObjectURL(blob);
+			if (token !== requestToken) {
+				URL.revokeObjectURL(url);
+				return;
+			}
+			previewUrl = url;
 		} catch (error) {
+			if (token !== requestToken) {
+				return;
+			}
 			previewError =
 				error instanceof ApiError ? error.message : 'Vorschauseite konnte nicht geladen werden.';
 		}
@@ -189,7 +216,8 @@
 			return;
 		}
 		page = next;
-		void loadPreviewPage(selectedVersion, next);
+		const token = ++requestToken;
+		void loadPreviewPage(selectedVersion, next, token);
 	}
 
 	// --- polling while any version still renders --------------------------
@@ -214,7 +242,8 @@
 			if (selectedVersion !== null) {
 				const updated = next.versions.find((v) => v.version === selectedVersion);
 				if (updated && updated.status !== previousStatus) {
-					await loadOutputAndPreview(selectedVersion);
+					const token = ++requestToken;
+					await loadOutputAndPreview(selectedVersion, token);
 				}
 			}
 		} catch {
@@ -237,6 +266,7 @@
 			tab = initialTab;
 			void loadDetail(assetId);
 		} else if (!open) {
+			requestToken++;
 			stopPolling();
 			revokeUrls();
 			detail = null;
@@ -249,6 +279,7 @@
 	});
 
 	onDestroy(() => {
+		requestToken++;
 		stopPolling();
 		revokeUrls();
 	});

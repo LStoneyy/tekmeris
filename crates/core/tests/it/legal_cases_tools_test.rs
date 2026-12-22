@@ -109,6 +109,12 @@ async fn legal_get_case_stores_the_decision_as_a_source_on_the_happy_path() {
 
     assert!(output.content.contains("Die Klage wird abgewiesen."));
     assert!(output.data["source_id"].as_str().is_some());
+    assert!(!output.citations.is_empty());
+    assert!(
+        output.content.contains("[S1]"),
+        "content was: {}",
+        output.content
+    );
 }
 
 #[tokio::test]
