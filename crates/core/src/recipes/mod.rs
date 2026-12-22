@@ -15,6 +15,7 @@ pub mod thesis_scaffold;
 use std::sync::Arc;
 
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::harness::agent::TurnOutcome;
@@ -183,6 +184,63 @@ pub async fn decide<T: DeserializeOwned>(
         }
     }
     Err(RecipeError::InvalidResponse(last_reply))
+}
+
+/// For a field that isn't wrapped in `Option<T>` but is still optional in
+/// a strict `json_schema` answer (so the schema marks it `required` and
+/// nullable instead of just omitting it): maps an explicit JSON `null` to
+/// `T::default()`, the same outcome a missing key already gets via
+/// `#[serde(default)]`. Used as `deserialize_with` alongside
+/// `#[serde(default)]` on such fields.
+pub(crate) fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Walks a `json_schema` recursively and asserts the two rules strict
+/// mode needs: every object schema sets `"additionalProperties": false`,
+/// and lists every one of its `"properties"` keys in `"required"` (a
+/// property that is merely optional for the Rust side is still required
+/// to be *present*, just nullable - see [`null_as_default`]).
+#[cfg(test)]
+pub(crate) fn assert_strict_json_schema(schema: &Value) {
+    if let Some(map) = schema.as_object() {
+        if map.contains_key("properties")
+            || map.get("type") == Some(&Value::String("object".into()))
+        {
+            assert_eq!(
+                map.get("additionalProperties"),
+                Some(&Value::Bool(false)),
+                "object schema must set additionalProperties: false: {schema}"
+            );
+            let properties = map
+                .get("properties")
+                .and_then(|p| p.as_object())
+                .cloned()
+                .unwrap_or_default();
+            let required: Vec<&str> = map
+                .get("required")
+                .and_then(|r| r.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            for key in properties.keys() {
+                assert!(
+                    required.contains(&key.as_str()),
+                    "property {key:?} must be listed in required: {schema}"
+                );
+            }
+        }
+        for value in map.values() {
+            assert_strict_json_schema(value);
+        }
+    } else if let Some(items) = schema.as_array() {
+        for item in items {
+            assert_strict_json_schema(item);
+        }
+    }
 }
 
 #[cfg(test)]

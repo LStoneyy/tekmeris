@@ -30,11 +30,11 @@ pub struct OutlineSlide {
     pub title: String,
     #[serde(default)]
     pub key_message: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::recipes::null_as_default")]
     pub bullets: Vec<String>,
     /// Citation labels (e.g. `"S3"`) or free text, shown on the slide as
     /// "Belege: ..." and never otherwise interpreted.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::recipes::null_as_default")]
     pub source_refs: Vec<String>,
     #[serde(default)]
     pub notes: Option<String>,
@@ -134,7 +134,7 @@ pub fn outline_json_schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "slides"],
+        "required": ["title", "subtitle", "slides"],
         "properties": {
             "title": { "type": "string", "minLength": 1, "maxLength": MAX_TITLE_CHARS },
             "subtitle": { "type": ["string", "null"], "maxLength": MAX_TITLE_CHARS },
@@ -145,17 +145,17 @@ pub fn outline_json_schema() -> Value {
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["title"],
+                    "required": ["title", "key_message", "bullets", "source_refs", "notes"],
                     "properties": {
                         "title": { "type": "string", "minLength": 1, "maxLength": MAX_TITLE_CHARS },
                         "key_message": { "type": ["string", "null"], "maxLength": MAX_BULLET_CHARS },
                         "bullets": {
-                            "type": "array",
+                            "type": ["array", "null"],
                             "maxItems": MAX_BULLETS,
                             "items": { "type": "string", "maxLength": MAX_BULLET_CHARS }
                         },
                         "source_refs": {
-                            "type": "array",
+                            "type": ["array", "null"],
                             "items": { "type": "string", "maxLength": MAX_BULLET_CHARS }
                         },
                         "notes": { "type": ["string", "null"], "maxLength": MAX_NOTES_CHARS }
@@ -284,5 +284,32 @@ mod tests {
         assert_eq!(schema["type"], "object");
         assert_eq!(schema["required"][0], "title");
         assert_eq!(schema["properties"]["slides"]["type"], "array");
+    }
+
+    #[test]
+    fn the_json_schema_is_strict_compliant() {
+        crate::recipes::assert_strict_json_schema(&outline_json_schema());
+    }
+
+    #[test]
+    fn explicit_nulls_in_every_optional_field_still_deserialize() {
+        let raw = serde_json::json!({
+            "title": "Titel",
+            "subtitle": null,
+            "slides": [{
+                "title": "Folie",
+                "key_message": null,
+                "bullets": null,
+                "source_refs": null,
+                "notes": null
+            }]
+        });
+        let outline: SlideOutline = serde_json::from_value(raw).unwrap();
+        assert_eq!(outline.subtitle, None);
+        let slide = &outline.slides[0];
+        assert_eq!(slide.key_message, None);
+        assert_eq!(slide.bullets, Vec::<String>::new());
+        assert_eq!(slide.source_refs, Vec::<String>::new());
+        assert_eq!(slide.notes, None);
     }
 }

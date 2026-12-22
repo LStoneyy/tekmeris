@@ -501,11 +501,13 @@ const ANALYSIS_SYSTEM_PROMPT: &str = "Du recherchierst Pflichtangaben und zuläs
 fn analysis_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
+        "additionalProperties": false,
         "properties": {
             "positions": {
                 "type": "array",
                 "items": {
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
                         "label": { "type": "string" },
                         "description": { "type": "string" },
@@ -519,6 +521,7 @@ fn analysis_schema() -> serde_json::Value {
                 "type": "array",
                 "items": {
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
                         "label": { "type": "string" },
                         "explanation": { "type": "string" },
@@ -531,6 +534,7 @@ fn analysis_schema() -> serde_json::Value {
                 "type": "array",
                 "items": {
                     "type": "object",
+                    "additionalProperties": false,
                     "properties": {
                         "text": { "type": "string" },
                         "refs": { "type": "array", "items": { "type": "string" } }
@@ -1019,6 +1023,11 @@ fn render_markdown(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analysis_schema_is_strict_compliant() {
+        crate::recipes::assert_strict_json_schema(&analysis_schema());
+    }
 
     fn chunk(id: &str, section: &str, text: &str) -> ChunkRecord {
         ChunkRecord {

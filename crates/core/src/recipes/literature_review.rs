@@ -154,14 +154,10 @@ struct PlanDecision {
 /// caller can abort the whole recipe instead of silently continuing with
 /// just the topic as the only query; a malformed JSON reply
 /// ([`RecipeError::InvalidResponse`]) still falls back to that.
-async fn plan_queries(
-    provider: &Arc<dyn LlmProvider>,
-    model: &str,
-    capabilities: Option<&ModelCapabilities>,
-    topic: &str,
-) -> Result<Vec<String>, RecipeError> {
-    let schema = json!({
+fn plan_queries_schema() -> serde_json::Value {
+    json!({
         "type": "object",
+        "additionalProperties": false,
         "properties": {
             "queries": {
                 "type": "array",
@@ -171,7 +167,16 @@ async fn plan_queries(
             }
         },
         "required": ["queries"]
-    });
+    })
+}
+
+async fn plan_queries(
+    provider: &Arc<dyn LlmProvider>,
+    model: &str,
+    capabilities: Option<&ModelCapabilities>,
+    topic: &str,
+) -> Result<Vec<String>, RecipeError> {
+    let schema = plan_queries_schema();
     let system =
         "Du planst Suchanfragen für eine wissenschaftliche Literaturrecherche. Antworte ausschließlich mit JSON.";
     let user = format!(
@@ -365,7 +370,7 @@ fn filter_relevant(
 struct SelectDecision {
     #[serde(default)]
     selected: Vec<i64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::recipes::null_as_default")]
     reason: String,
 }
 
@@ -418,6 +423,18 @@ fn candidate_line(i: usize, c: &Candidate) -> String {
     )
 }
 
+fn select_candidates_schema() -> serde_json::Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "selected": { "type": "array", "items": { "type": "integer" } },
+            "reason": { "type": ["string", "null"] }
+        },
+        "required": ["selected", "reason"]
+    })
+}
+
 /// Picks which candidates to import. Same error handling as
 /// [`plan_queries`]: a transport/provider failure is propagated so the
 /// recipe aborts instead of silently falling back to "take the top N",
@@ -430,14 +447,7 @@ async fn select_candidates(
     candidates: &[Candidate],
     max_sources: usize,
 ) -> Result<(Vec<usize>, String), RecipeError> {
-    let schema = json!({
-        "type": "object",
-        "properties": {
-            "selected": { "type": "array", "items": { "type": "integer" } },
-            "reason": { "type": "string" }
-        },
-        "required": ["selected"]
-    });
+    let schema = select_candidates_schema();
     let list = candidates
         .iter()
         .enumerate()
@@ -1521,6 +1531,23 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_queries_schema_is_strict_compliant() {
+        crate::recipes::assert_strict_json_schema(&plan_queries_schema());
+    }
+
+    #[test]
+    fn select_candidates_schema_is_strict_compliant() {
+        crate::recipes::assert_strict_json_schema(&select_candidates_schema());
+    }
+
+    #[test]
+    fn select_decision_parses_with_an_explicit_null_reason() {
+        let value = json!({ "selected": [1, 2], "reason": null });
+        let decision: SelectDecision = serde_json::from_value(value).unwrap();
+        assert_eq!(decision.selected, vec![1, 2]);
+    }
 
     fn entry(label: &str, chunk_id: &str) -> CitationEntry {
         CitationEntry {

@@ -510,7 +510,12 @@ fn service_error_message(err: &ServiceError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_key;
+    use super::{normalize_key, outline_schema};
+
+    #[test]
+    fn outline_schema_is_strict_compliant() {
+        crate::recipes::assert_strict_json_schema(&outline_schema());
+    }
 
     #[test]
     fn keys_match_despite_case_and_punctuation() {
