@@ -1,13 +1,8 @@
 import { test, expect } from '@playwright/test';
-import {
-	ensureReady,
-	createIsolatedProject,
-	sendMessage,
-	usingRealLlm,
-	MOCK_LLM_URL
-} from './helpers.ts';
+import { ensureReady, createIsolatedProject, sendMessage, usingRealLlm } from './helpers.ts';
 
-const SEARXNG_MOCK_URL = new URL(MOCK_LLM_URL).origin;
+// The search stand-in always runs locally, also when the model is a real one.
+const SEARXNG_MOCK_URL = 'http://127.0.0.1:4319';
 
 const DOC_TEXT = 'Der Leuchtturm von Westerland wurde 1913 erbaut und ist 42 Meter hoch.';
 

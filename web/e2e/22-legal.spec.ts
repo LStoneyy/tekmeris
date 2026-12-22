@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { ensureReady, createIsolatedProject } from './helpers.ts';
+import { ensureReady, createIsolatedProject, usingRealLlm } from './helpers.ts';
 
 test.describe('Recht und Rechnungen', () => {
 	test('Gesetz suchen und als Quelle hinzufügen', async ({ page }) => {
@@ -29,6 +29,8 @@ test.describe('Recht und Rechnungen', () => {
 	});
 
 	test('Rechnungspositionen ermitteln', async ({ page }) => {
+		// A real model needs minutes where the stand-in needs milliseconds.
+		test.setTimeout(usingRealLlm ? 900000 : 30000);
 		await ensureReady(page);
 		await createIsolatedProject(page, 'Rechnungsprojekt', 'invoice');
 		await page.getByTestId('new-chat-button').click();
@@ -48,7 +50,9 @@ test.describe('Recht und Rechnungen', () => {
 		await expect(dialog).toBeHidden();
 
 		const content = page.getByTestId('message-content').last();
-		await expect(content).toContainText('Pflichtangaben', { timeout: 30000 });
+		await expect(content).toContainText('Pflichtangaben', {
+			timeout: usingRealLlm ? 600000 : 30000
+		});
 		await expect(content).toContainText('Dies ist keine Rechts- oder Steuerberatung.');
 		expect(await content.locator('table').count()).toBeGreaterThanOrEqual(1);
 	});

@@ -17,6 +17,8 @@ async function uploadReadySource(page: Page): Promise<void> {
 
 test.describe('Quiz', () => {
 	test('Quiz erzeugen, lösen und auswerten; Zusammenfassung erzeugen', async ({ page }) => {
+		// A real model needs minutes where the stand-in needs milliseconds.
+		test.setTimeout(usingRealLlm ? 900000 : 30000);
 		await ensureReady(page);
 		await createIsolatedProject(page, 'Quizprojekt');
 		await uploadReadySource(page);
@@ -35,7 +37,7 @@ test.describe('Quiz', () => {
 				timeout: 15000
 			});
 		} else {
-			await expect(dialog.getByTestId('generation-result')).toBeVisible({ timeout: 30000 });
+			await expect(dialog.getByTestId('generation-result')).toBeVisible({ timeout: 300000 });
 		}
 
 		await dialog.getByRole('tab', { name: 'Quiz' }).click();
@@ -72,7 +74,7 @@ test.describe('Quiz', () => {
 				timeout: 15000
 			});
 		} else {
-			await expect(dialog.getByTestId('generation-result')).toBeVisible({ timeout: 30000 });
+			await expect(dialog.getByTestId('generation-result')).toBeVisible({ timeout: 300000 });
 		}
 
 		await dialog.getByRole('tab', { name: 'Notizen' }).click();

@@ -17,6 +17,8 @@ async function uploadReadySource(page: Page): Promise<void> {
 
 test.describe('Lernen', () => {
 	test('Notiz, Karteikarte, Lernsitzung, Erzeugung aus Quelle', async ({ page }) => {
+		// A real model needs minutes where the stand-in needs milliseconds.
+		test.setTimeout(usingRealLlm ? 900000 : 30000);
 		await ensureReady(page);
 		await createIsolatedProject(page, 'Lernprojekt');
 		await uploadReadySource(page);
@@ -70,7 +72,7 @@ test.describe('Lernen', () => {
 			await expect(dialogAfterReload.getByText('Worum geht es in der Quelle?')).toBeVisible();
 		} else {
 			await expect(dialogAfterReload.getByTestId('generation-result')).toBeVisible({
-				timeout: 30000
+				timeout: 300000
 			});
 		}
 	});

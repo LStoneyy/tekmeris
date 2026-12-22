@@ -231,6 +231,25 @@ async fn ask_for_json(
         .ok_or_else(|| GenerateError::InvalidResponse(retry_response.content))
 }
 
+/// A model held to "answer with a JSON object" cannot return the bare
+/// list the prompt asks for and wraps it instead, e.g. `{"cards": [...]}`.
+/// Returns the list either way; a lone item becomes a list of one.
+fn list_from(value: Value) -> Value {
+    let Value::Object(map) = value else {
+        return value;
+    };
+    let is_item_list =
+        |v: &Value| matches!(v, Value::Array(items) if items.iter().all(Value::is_object));
+    if map.values().filter(|v| is_item_list(v)).count() == 1 {
+        map.into_iter()
+            .map(|(_, v)| v)
+            .find(|v| is_item_list(v))
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Array(vec![Value::Object(map)])
+    }
+}
+
 fn normalize_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -383,8 +402,8 @@ pub async fn generate_flashcards(
     );
 
     let value = ask_for_json(&selected_model, system, &user).await?;
-    let items: Vec<FlashcardItem> =
-        serde_json::from_value(value).map_err(|e| GenerateError::InvalidResponse(e.to_string()))?;
+    let items: Vec<FlashcardItem> = serde_json::from_value(list_from(value))
+        .map_err(|e| GenerateError::InvalidResponse(e.to_string()))?;
 
     let mut created_cards = Vec::new();
     let mut dropped = 0usize;
@@ -473,8 +492,8 @@ pub async fn generate_quiz(
     );
 
     let value = ask_for_json(&selected_model, system, &user).await?;
-    let items: Vec<QuizItem> =
-        serde_json::from_value(value).map_err(|e| GenerateError::InvalidResponse(e.to_string()))?;
+    let items: Vec<QuizItem> = serde_json::from_value(list_from(value))
+        .map_err(|e| GenerateError::InvalidResponse(e.to_string()))?;
 
     let mut questions: Vec<Value> = Vec::new();
     let mut all_refs: Vec<Value> = Vec::new();
@@ -525,4 +544,29 @@ pub async fn generate_quiz(
         requested: count,
         truncated: selection.truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wrapped_list_is_unwrapped_and_a_bare_list_kept() {
+        let bare = json!([{"front": "a"}]);
+        assert_eq!(list_from(bare.clone()), bare);
+        assert_eq!(list_from(json!({"cards": [{"front": "a"}]})), bare);
+        assert_eq!(
+            list_from(json!({"note": "x", "items": [{"front": "a"}]})),
+            bare
+        );
+    }
+
+    #[test]
+    fn a_lone_item_becomes_a_list_of_one() {
+        let card = json!({"front": "a", "back": "b"});
+        assert_eq!(list_from(card.clone()), json!([card]));
+        // The answer options are a list too, but not a list of items.
+        let question = json!({"question": "q", "options": ["a", "b", "c", "d"]});
+        assert_eq!(list_from(question.clone()), json!([question]));
+    }
 }
