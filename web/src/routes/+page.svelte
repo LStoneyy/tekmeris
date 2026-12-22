@@ -109,6 +109,17 @@
 		void sourcesStore.load(workspace.projectId);
 	});
 
+	// Tools can add sources during a turn (a web page, a law, a court
+	// decision), so the list is reloaded whenever a turn ends.
+	let wasStreaming = false;
+	$effect(() => {
+		const streaming = workspace.chat.status === 'streaming';
+		if (wasStreaming && !streaming) {
+			void sourcesStore.refresh();
+		}
+		wasStreaming = streaming;
+	});
+
 	$effect(() => {
 		const search = page.url.search;
 		if (!initialized) {
