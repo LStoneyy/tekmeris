@@ -159,7 +159,12 @@ describe('verdictSummary', () => {
 describe('citationTooltip', () => {
 	it('builds a tooltip from title, pages and section', () => {
 		const result = citationTooltip(entry({ page_from: 12, page_to: 13, section: 'Abschnitt' }));
-		expect(result).toBe('Müller 2020, S. 12–13 — Abschnitt');
+		expect(result).toBe('Müller 2020, S. 12–13 · Abschnitt');
+	});
+
+	it('shows the section on its own when there is no page (e.g. a law)', () => {
+		const result = citationTooltip(entry({ section: '§ 19 Abs. 1' }));
+		expect(result).toBe('Müller 2020, § 19 Abs. 1');
 	});
 
 	it('uses the host name for web sources', () => {

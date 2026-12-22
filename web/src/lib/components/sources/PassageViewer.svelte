@@ -1,7 +1,11 @@
 <script lang="ts">
 	import type { SourcesStore } from '#lib/stores/sources.svelte.ts';
 	import { fetchSourceFile } from '#lib/api/client.ts';
-	import { highlightChunkHtml, pageLabel, sourceOpenTarget } from '#lib/sources/source-logic.ts';
+	import {
+		highlightChunkHtml,
+		locationLabel,
+		sourceOpenTarget
+	} from '#lib/sources/source-logic.ts';
 	import Button from '#lib/components/ui/Button.svelte';
 
 	let { store }: { store: SourcesStore } = $props();
@@ -12,8 +16,14 @@
 	const chunkHtml = $derived(
 		store.viewer ? highlightChunkHtml(store.viewer.chunk.text, store.viewer.quote) : ''
 	);
-	const pages = $derived(
-		store.viewer ? pageLabel(store.viewer.chunk.page_from, store.viewer.chunk.page_to) : ''
+	const location = $derived(
+		store.viewer
+			? locationLabel(
+					store.viewer.chunk.page_from,
+					store.viewer.chunk.page_to,
+					store.viewer.chunk.section
+				)
+			: ''
 	);
 
 	$effect(() => {
@@ -60,7 +70,7 @@
 					<p class="truncate text-sm font-medium">{store.viewer.chunk.source.title}</p>
 				</div>
 				<p class="text-xs text-muted-foreground">
-					{[pages, store.viewer.chunk.section].filter(Boolean).join(' · ')}
+					{location}
 				</p>
 			</div>
 			<Button variant="ghost" aria-label="Fundstelle schließen" onclick={() => store.closeViewer()}>

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { chatTitle, relativeTime, modeLabel } from './format';
+import { chatTitle, relativeTime, modeLabel, legalNoticeText } from './format';
 
 describe('chatTitle', () => {
 	it('returns the stored title when present', () => {
@@ -47,5 +47,26 @@ describe('modeLabel', () => {
 		expect(modeLabel('invoice')).toBe('Rechnung');
 		expect(modeLabel('legal')).toBe('Recht');
 		expect(modeLabel('general')).toBe('Allgemein');
+	});
+});
+
+describe('legalNoticeText', () => {
+	it('warns about legal advice for the legal mode', () => {
+		expect(legalNoticeText('legal')).toBe(
+			'Keine Rechtsberatung. Tekmeris ersetzt keine anwaltliche Prüfung.'
+		);
+	});
+
+	it('warns about legal and tax advice for the invoice mode', () => {
+		expect(legalNoticeText('invoice')).toBe(
+			'Keine Rechts- oder Steuerberatung. Tekmeris ersetzt keine steuerliche oder anwaltliche Prüfung.'
+		);
+	});
+
+	it('shows nothing for other modes or none at all', () => {
+		expect(legalNoticeText('research')).toBeNull();
+		expect(legalNoticeText('general')).toBeNull();
+		expect(legalNoticeText(null)).toBeNull();
+		expect(legalNoticeText(undefined)).toBeNull();
 	});
 });

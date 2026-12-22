@@ -214,12 +214,22 @@ body {
 	color: var(--muted-foreground);
 }
 
-.prose-tekmeris table {
+.table-scroll {
+	overflow-x: auto;
 	margin-top: 0.75em;
 	margin-bottom: 0.75em;
+}
+
+.prose-tekmeris table {
 	border-collapse: collapse;
 	width: 100%;
+	min-width: max-content;
 	font-size: 0.95em;
+}
+
+.table-scroll table {
+	margin-top: 0;
+	margin-bottom: 0;
 }
 
 .prose-tekmeris th,

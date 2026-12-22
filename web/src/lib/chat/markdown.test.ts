@@ -194,4 +194,10 @@ describe('renderAnswerHtml', () => {
 		expect(html).not.toContain('<mark');
 		expect(html).toContain('class="claim claim-supported"');
 	});
+
+	it('wraps a markdown table in a scrollable container', () => {
+		const content = '| A | B |\n| --- | --- |\n| 1 | 2 |\n';
+		const html = renderAnswerHtml(content, { entries: [], verification: null });
+		expect(html).toContain('<div class="table-scroll"><table>');
+	});
 });

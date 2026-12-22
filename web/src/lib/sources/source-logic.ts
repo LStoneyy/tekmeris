@@ -1,4 +1,4 @@
-import type { Source, SourceAuthor, SourceKind, SourceStatus } from '../api/types';
+import type { LawSourceMeta, Source, SourceAuthor, SourceKind, SourceStatus } from '../api/types';
 
 const STATUS_LABELS: Record<SourceStatus, string> = {
 	pending: 'Wartet',
@@ -128,6 +128,39 @@ export function pageLabel(from: number | null, to: number | null): string {
 		return `S. ${from}`;
 	}
 	return `S. ${from}–${to}`;
+}
+
+// Combines a page range with a section (e.g. "§ 19 Abs. 1") into one
+// location string. Laws have no pages, so this is what makes a section
+// show up on its own wherever a page range normally would.
+export function locationLabel(
+	pageFrom: number | null,
+	pageTo: number | null,
+	section?: string | null
+): string {
+	const pages = pageLabel(pageFrom, pageTo);
+	return [pages, section].filter((part): part is string => Boolean(part)).join(' · ');
+}
+
+// Reads `meta.law` off a law source. `meta` is `unknown` on the wire, so
+// this is the one place that casts it into the shape the backend promises.
+export function lawSourceMeta(source: Source): LawSourceMeta | null {
+	if (source.kind !== 'law' || !source.meta || typeof source.meta !== 'object') {
+		return null;
+	}
+	const law = (source.meta as { law?: LawSourceMeta }).law;
+	return law ?? null;
+}
+
+// Formats a law's build date (an ISO date, optionally with a time part) as
+// "Stand: dd.mm.yyyy". Splitting the string instead of using `Date` avoids
+// any timezone shift around midnight.
+export function lawStandLabel(buildDate: string): string | null {
+	const [year, month, day] = buildDate.split('T')[0].split('-');
+	if (!year || !month || !day) {
+		return null;
+	}
+	return `Stand: ${day}.${month}.${year}`;
 }
 
 export type SourceOpenTarget = { kind: 'url'; url: string } | { kind: 'file'; sourceId: string };

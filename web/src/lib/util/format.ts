@@ -36,6 +36,22 @@ export function relativeTime(iso: string, now: Date): string {
 	return `vor ${diffYears} Jahr${diffYears === 1 ? '' : 'en'}`;
 }
 
+const LEGAL_NOTICES: Partial<Record<ProjectMode, string>> = {
+	legal: 'Keine Rechtsberatung. Tekmeris ersetzt keine anwaltliche Prüfung.',
+	invoice:
+		'Keine Rechts- oder Steuerberatung. Tekmeris ersetzt keine steuerliche oder anwaltliche Prüfung.'
+};
+
+// The permanent disclaimer shown above the composer for project modes that
+// touch legal or tax questions. `null` for every other mode (or none at
+// all), so the caller renders nothing instead of an empty bar.
+export function legalNoticeText(mode: ProjectMode | null | undefined): string | null {
+	if (!mode) {
+		return null;
+	}
+	return LEGAL_NOTICES[mode] ?? null;
+}
+
 export function modeLabel(mode: ProjectMode): string {
 	switch (mode) {
 		case 'research':

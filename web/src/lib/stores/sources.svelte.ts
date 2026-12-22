@@ -2,6 +2,8 @@ import {
 	listSources,
 	uploadSource,
 	createWebSource,
+	addLawSource,
+	refreshLawSource,
 	updateSource,
 	deleteSource,
 	reingestSource,
@@ -122,6 +124,27 @@ export class SourcesStore {
 			await this.refresh();
 		}
 		return null;
+	}
+
+	async addLaw(slug: string): Promise<string | null> {
+		const projectId = this.projectId;
+		if (!projectId) {
+			return null;
+		}
+		try {
+			await addLawSource(projectId, slug);
+		} catch (error) {
+			return error instanceof ApiError ? error.message : 'Gesetz konnte nicht hinzugefügt werden.';
+		}
+		if (this.projectId === projectId) {
+			await this.refresh();
+		}
+		return null;
+	}
+
+	async refreshLaw(id: string): Promise<void> {
+		await refreshLawSource(id);
+		await this.refresh();
 	}
 
 	async remove(id: string): Promise<void> {

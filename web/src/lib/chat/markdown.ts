@@ -40,6 +40,19 @@ export function renderMarkdown(source: string): string {
 	return DOMPurify.sanitize(html);
 }
 
+// Marked renders gfm tables as a plain <table>; wide ones would otherwise
+// overflow the message bubble instead of scrolling. Wrapping each table in
+// a scrollable div keeps that contained without touching the table markup
+// marked/DOMPurify produced.
+function wrapTables(container: HTMLElement): void {
+	for (const table of Array.from(container.querySelectorAll('table'))) {
+		const wrapper = document.createElement('div');
+		wrapper.className = 'table-scroll';
+		table.replaceWith(wrapper);
+		wrapper.appendChild(table);
+	}
+}
+
 function isInsideCode(node: Node): boolean {
 	let element = node.parentElement;
 	while (element) {
@@ -308,6 +321,7 @@ export function renderAnswerHtml(
 	const container = document.createElement('div');
 	container.innerHTML = sanitized;
 
+	wrapTables(container);
 	annotateClaims(container, content, options.verification);
 	annotateCitationMarkers(container, options.entries);
 

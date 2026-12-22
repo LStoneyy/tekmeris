@@ -9,7 +9,7 @@
 	} from '#lib/chat/chat-state.ts';
 	import { recipeSummaryLabel } from '#lib/literature/literature-logic.ts';
 	import { recipePendingLabel, recipeStepLabel } from '#lib/chat/recipe-labels.ts';
-	import { chatTitle, modeLabel } from '#lib/util/format.ts';
+	import { chatTitle, legalNoticeText, modeLabel } from '#lib/util/format.ts';
 	import { resolve } from '$app/paths';
 	import type { LiteratureReviewInput } from '#lib/api/types.ts';
 	import MessageBubble from './MessageBubble.svelte';
@@ -91,6 +91,7 @@
 	const currentChat = $derived(
 		workspace.chats.find((chat) => chat.id === workspace.chatId) ?? null
 	);
+	const legalNotice = $derived(legalNoticeText(currentProject?.mode ?? null));
 	const mainModelName = $derived(
 		appStore.models.find((model) => model.id === currentProject?.main_model_id)?.name ?? null
 	);
@@ -273,6 +274,15 @@
 					<p class="text-foreground">{workspace.chat.error}</p>
 				{/if}
 			</div>
+		{/if}
+
+		{#if legalNotice}
+			<p
+				class="border-t border-border px-4 py-1.5 text-xs text-muted-foreground"
+				data-testid="legal-notice"
+			>
+				{legalNotice}
+			</p>
 		{/if}
 
 		<Composer

@@ -1,5 +1,5 @@
 import type { CitationEntry, Verdict, VerificationCounts, VerificationReport } from '../api/types';
-import { pageLabel } from '../sources/source-logic';
+import { locationLabel } from '../sources/source-logic';
 
 export type AnnotatedSegment = {
 	text: string;
@@ -143,12 +143,8 @@ export function citationTooltip(entry: CitationEntry): string {
 		const host = entry.url ? safeHostname(entry.url) : null;
 		segments.push(host ? `${entry.source_title} (${host})` : entry.source_title);
 	} else {
-		const pages = pageLabel(entry.page_from, entry.page_to);
-		segments.push(pages ? `${entry.source_title}, ${pages}` : entry.source_title);
-	}
-
-	if (entry.section) {
-		segments.push(entry.section);
+		const location = locationLabel(entry.page_from, entry.page_to, entry.section);
+		segments.push(location ? `${entry.source_title}, ${location}` : entry.source_title);
 	}
 
 	return segments.join(' — ');

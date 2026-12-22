@@ -10,6 +10,9 @@ import {
 	needsPolling,
 	highlightChunkHtml,
 	pageLabel,
+	locationLabel,
+	lawSourceMeta,
+	lawStandLabel,
 	sourceOpenTarget
 } from './source-logic';
 import type { Source } from '../api/types';
@@ -165,6 +168,59 @@ describe('pageLabel', () => {
 
 	it('returns an empty string without page info', () => {
 		expect(pageLabel(null, null)).toBe('');
+	});
+});
+
+describe('locationLabel', () => {
+	it('combines a page range and a section', () => {
+		expect(locationLabel(12, 13, 'Abschnitt')).toBe('S. 12–13 · Abschnitt');
+	});
+
+	it('shows just the section when there is no page', () => {
+		expect(locationLabel(null, null, '§ 19 Abs. 1')).toBe('§ 19 Abs. 1');
+	});
+
+	it('shows just the pages without a section', () => {
+		expect(locationLabel(5, null, null)).toBe('S. 5');
+	});
+
+	it('is empty without a page or a section', () => {
+		expect(locationLabel(null, null, null)).toBe('');
+	});
+});
+
+describe('lawSourceMeta', () => {
+	it('reads meta.law off a law source', () => {
+		const law = {
+			slug: 'ustg_1980',
+			abbreviation: 'UStG',
+			build_date: '2024-01-01',
+			status_note: null,
+			checked_at: '2024-02-01T00:00:00Z'
+		};
+		expect(lawSourceMeta(source({ kind: 'law', meta: { law } }))).toEqual(law);
+	});
+
+	it('returns null for a non-law source', () => {
+		expect(lawSourceMeta(source({ kind: 'pdf', meta: { law: { slug: 'x' } } }))).toBeNull();
+	});
+
+	it('returns null without meta', () => {
+		expect(lawSourceMeta(source({ kind: 'law', meta: null }))).toBeNull();
+	});
+});
+
+describe('lawStandLabel', () => {
+	it('formats an ISO date as dd.mm.yyyy', () => {
+		expect(lawStandLabel('2024-01-05')).toBe('Stand: 05.01.2024');
+	});
+
+	it('tolerates a full timestamp', () => {
+		expect(lawStandLabel('2024-01-05T12:00:00Z')).toBe('Stand: 05.01.2024');
+	});
+
+	it('returns null for an unparseable date', () => {
+		expect(lawStandLabel('')).toBeNull();
 	});
 });
 

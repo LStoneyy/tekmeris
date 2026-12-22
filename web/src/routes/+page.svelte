@@ -12,7 +12,11 @@
 	import SourcesPanel from '#lib/components/sources/SourcesPanel.svelte';
 	import BibliographyPanel from '#lib/components/literature/BibliographyPanel.svelte';
 	import DocumentDialog from '#lib/components/docs/DocumentDialog.svelte';
-	import type { SlidesFromOutlineInput, ThesisScaffoldInput } from '#lib/api/types.ts';
+	import type {
+		InvoiceItemsInput,
+		SlidesFromOutlineInput,
+		ThesisScaffoldInput
+	} from '#lib/api/types.ts';
 
 	const workspace = new WorkspaceStore();
 	const sourcesStore = new SourcesStore();
@@ -42,6 +46,12 @@
 		} else {
 			await workspace.runSlidesFromOutline(input as SlidesFromOutlineInput);
 		}
+	}
+
+	// Runs the invoice items recipe started from the sources panel in the
+	// current chat, the same way the document recipes run from there.
+	async function startInvoiceRecipe(input: InvoiceItemsInput): Promise<void> {
+		await workspace.runInvoiceItemsResearch(input);
 	}
 
 	onDestroy(() => sourcesStore.dispose());
@@ -138,6 +148,7 @@
 			{documentsRefreshToken}
 			onopendocument={openDocument}
 			onrecipestart={startDocumentRecipe}
+			oninvoicerecipestart={startInvoiceRecipe}
 		/>
 	{/snippet}
 	{#snippet literature()}

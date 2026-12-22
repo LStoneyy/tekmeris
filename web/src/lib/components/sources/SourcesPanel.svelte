@@ -1,10 +1,13 @@
 <script lang="ts">
 	import { cn } from '#lib/utils.ts';
+	import { appStore } from '#lib/stores/app.svelte.ts';
 	import type { SourcesStore } from '#lib/stores/sources.svelte.ts';
 	import { fetchSourceFile } from '#lib/api/client.ts';
 	import type { Source } from '#lib/api/types.ts';
 	import {
 		acceptedUploadTypes,
+		lawSourceMeta,
+		lawStandLabel,
 		sourceKindLabel,
 		sourceOpenTarget,
 		sourceStatusLabel,
@@ -14,17 +17,24 @@
 	import Input from '#lib/components/ui/Input.svelte';
 	import Dialog from '#lib/components/ui/Dialog.svelte';
 	import PassageViewer from './PassageViewer.svelte';
+	import LawDialog from './LawDialog.svelte';
 	import LiteratureDialog from '#lib/components/literature/LiteratureDialog.svelte';
 	import LearningDialog from '#lib/components/learning/LearningDialog.svelte';
 	import DocumentsDialog from '#lib/components/docs/DocumentsDialog.svelte';
-	import type { SlidesFromOutlineInput, ThesisScaffoldInput } from '#lib/api/types.ts';
+	import InvoiceRecipeDialog from '#lib/components/legal/InvoiceRecipeDialog.svelte';
+	import type {
+		InvoiceItemsInput,
+		SlidesFromOutlineInput,
+		ThesisScaffoldInput
+	} from '#lib/api/types.ts';
 
 	let {
 		store,
 		projectId,
 		documentsRefreshToken = 0,
 		onopendocument = () => {},
-		onrecipestart = () => {}
+		onrecipestart = () => {},
+		oninvoicerecipestart = () => {}
 	}: {
 		store: SourcesStore;
 		projectId: string | null;
@@ -34,11 +44,21 @@
 			recipe: 'thesis_scaffold' | 'slides_from_outline',
 			input: ThesisScaffoldInput | SlidesFromOutlineInput
 		) => void;
+		oninvoicerecipestart?: (input: InvoiceItemsInput) => void;
 	} = $props();
+
+	const currentProjectMode = $derived(
+		appStore.projects.find((project) => project.id === projectId)?.mode ?? null
+	);
+	const showInvoiceRecipe = $derived(
+		currentProjectMode === 'invoice' || currentProjectMode === 'legal'
+	);
 
 	let literatureOpen = $state(false);
 	let learningOpen = $state(false);
 	let documentsOpen = $state(false);
+	let lawDialogOpen = $state(false);
+	let invoiceRecipeOpen = $state(false);
 
 	let fileInput: HTMLInputElement | undefined = $state();
 	let dragOver = $state(false);
@@ -148,6 +168,17 @@
 			// The status badge already reflects the failure after refresh.
 		}
 	}
+
+	let lawRefreshErrorId: string | null = $state(null);
+
+	async function handleLawRefresh(source: Source): Promise<void> {
+		lawRefreshErrorId = null;
+		try {
+			await store.refreshLaw(source.id);
+		} catch {
+			lawRefreshErrorId = source.id;
+		}
+	}
 </script>
 
 <div
@@ -193,12 +224,25 @@
 				>
 					Dokumente
 				</Button>
+				{#if showInvoiceRecipe}
+					<Button
+						variant="secondary"
+						class="whitespace-nowrap"
+						onclick={() => (invoiceRecipeOpen = true)}
+						data-testid="recipe-invoice"
+					>
+						Rechnungspositionen ermitteln
+					</Button>
+				{/if}
 			</div>
 		{/if}
 	</div>
 
 	<div class="flex flex-wrap gap-2">
 		<Button variant="secondary" onclick={triggerFileInput}>Datei hochladen</Button>
+		<Button variant="secondary" onclick={() => (lawDialogOpen = true)} data-testid="law-add-open">
+			Gesetz hinzufügen
+		</Button>
 		<input
 			bind:this={fileInput}
 			type="file"
@@ -320,6 +364,16 @@
 							Original konnte nicht geöffnet werden.
 						</p>
 					{/if}
+					{#if source.kind === 'law' && lawSourceMeta(source)?.build_date}
+						<p class="mt-1 text-xs text-muted-foreground">
+							{lawStandLabel(lawSourceMeta(source)?.build_date ?? '')}
+						</p>
+					{/if}
+					{#if lawRefreshErrorId === source.id}
+						<p class="mt-2 text-sm text-warning" role="alert">
+							Gesetz konnte nicht aktualisiert werden.
+						</p>
+					{/if}
 
 					<div class="mt-2 flex flex-wrap gap-2">
 						<Button variant="secondary" onclick={() => openOriginal(source)}>
@@ -328,6 +382,15 @@
 						{#if source.status === 'failed'}
 							<Button variant="secondary" onclick={() => handleRetry(source)}>
 								Erneut versuchen
+							</Button>
+						{/if}
+						{#if source.kind === 'law'}
+							<Button
+								variant="secondary"
+								onclick={() => handleLawRefresh(source)}
+								data-testid="law-refresh"
+							>
+								Aktualisieren
 							</Button>
 						{/if}
 						<Button variant="danger" onclick={() => confirmDelete(source)}>Löschen</Button>
@@ -363,4 +426,9 @@
 		onopen={onopendocument}
 		{onrecipestart}
 	/>
+	{#if showInvoiceRecipe}
+		<InvoiceRecipeDialog bind:open={invoiceRecipeOpen} onstart={oninvoicerecipestart} />
+	{/if}
 {/if}
+
+<LawDialog bind:open={lawDialogOpen} {store} />
