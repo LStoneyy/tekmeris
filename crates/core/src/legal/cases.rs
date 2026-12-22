@@ -26,6 +26,8 @@ pub enum CaseLawError {
     Timeout,
     #[error("Diese Entscheidung wurde nicht gefunden.")]
     NotFound,
+    #[error("Ungültige Kennung für ein Urteil.")]
+    InvalidId,
     #[error("unerwarteter Status bei der Rechtsprechungssuche: {0}")]
     Status(u16),
     #[error("Antwort der Rechtsprechungssuche konnte nicht gelesen werden: {0}")]
@@ -153,6 +155,17 @@ async fn get_capped(
     Ok(buf)
 }
 
+/// The API's case ids are plain decimal numbers; this also caps their
+/// length generously. Rejecting anything else before it reaches the URL
+/// keeps a crafted id (e.g. containing `/` or `..`) from being able to
+/// change which path on the upstream host gets requested.
+fn validate_case_id(id: &str) -> Result<(), CaseLawError> {
+    if id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(CaseLawError::InvalidId);
+    }
+    Ok(())
+}
+
 /// Turns a JSON number or string id into a plain string, since the API
 /// returns the id as a number from search but as a string from the
 /// per-case endpoint.
@@ -257,6 +270,7 @@ impl CaseLawProvider for OpenLegalDataProvider {
     }
 
     async fn get(&self, id: &str) -> Result<CaseDocument, CaseLawError> {
+        validate_case_id(id)?;
         let url = format!("{}/api/cases/{}/", self.base_url.trim_end_matches('/'), id);
         let bytes = get_capped(&self.client, &url, &[("format", "json")]).await?;
         let parsed: CaseResponseRaw =
@@ -434,6 +448,23 @@ mod tests {
         let err = provider.get("999999").await.unwrap_err();
         assert!(matches!(err, CaseLawError::NotFound));
         assert_eq!(err.to_string(), "Diese Entscheidung wurde nicht gefunden.");
+    }
+
+    #[tokio::test]
+    async fn get_rejects_invalid_ids_without_making_a_request() {
+        let server = MockServer::start().await;
+        // No mock is registered at all: if validation let any of these
+        // through, wiremock would panic on the unexpected request.
+        let provider = OpenLegalDataProvider::new(server.uri());
+
+        for bad_id in ["../laws", "12/34", "12?x=1", "", &"1".repeat(21)] {
+            let err = provider.get(bad_id).await.unwrap_err();
+            assert!(
+                matches!(err, CaseLawError::InvalidId),
+                "id {bad_id:?} should be rejected, got {err:?}"
+            );
+            assert_eq!(err.to_string(), "Ungültige Kennung für ein Urteil.");
+        }
     }
 
     #[tokio::test]

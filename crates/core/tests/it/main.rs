@@ -16,6 +16,7 @@ mod documents_tools_test;
 mod invoice_recipe_test;
 mod laws_test;
 mod learning_test;
+mod legal_cases_tools_test;
 mod literature_test;
 mod openai_compat_wiremock_test;
 mod recipe_test;

@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use tekmeris_core::llm::http_client::{build_client, HttpTimeouts};
+use tekmeris_core::llm::http_client::{build_client, build_quiet_client, HttpTimeouts};
 use tekmeris_core::llm::{
     ChatMessage, ChatRequest, LlmError, LlmProvider, OpenAiCompatProvider, Role,
 };
@@ -104,7 +104,12 @@ async fn slow_but_steady_stream_completes_without_a_total_timeout() {
     // timeout on its own.
     let base_url = spawn_sse_server(events, true).await;
 
-    let provider = OpenAiCompatProvider::new(build_client(timeouts), base_url, None);
+    let provider = OpenAiCompatProvider::new(
+        build_client(timeouts),
+        build_quiet_client(timeouts),
+        base_url,
+        None,
+    );
     let mut stream = provider.chat_stream(chat_request()).await.unwrap();
 
     let mut content = String::new();
@@ -133,7 +138,12 @@ async fn idle_stream_exceeding_the_idle_timeout_yields_a_timeout_error() {
     )];
     let base_url = spawn_sse_server(events, false).await;
 
-    let provider = OpenAiCompatProvider::new(build_client(timeouts), base_url, None);
+    let provider = OpenAiCompatProvider::new(
+        build_client(timeouts),
+        build_quiet_client(timeouts),
+        base_url,
+        None,
+    );
     let mut stream = provider.chat_stream(chat_request()).await.unwrap();
 
     let mut saw_timeout = false;

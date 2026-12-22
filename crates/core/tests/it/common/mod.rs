@@ -7,8 +7,8 @@ use tekmeris_core::docs::latex::{LatexEngine, LatexOutput, RenderError as LatexR
 use tekmeris_core::docs::office::{OfficeEngine, OfficeOutput};
 use tekmeris_core::docs::outline::SlideOutline;
 use tekmeris_core::legal::{
-    parse_law_xml, FetchLawError, GiiLawProvider, IndexError, LawDocument, LawIndexEntry,
-    LawProvider, Norm, NormParagraph,
+    parse_law_xml, CaseDocument, CaseHit, CaseLawError, CaseLawProvider, FetchLawError,
+    GiiLawProvider, IndexError, LawDocument, LawIndexEntry, LawProvider, Norm, NormParagraph,
 };
 use tekmeris_core::llm::{LlmProvider, MockProvider};
 use tekmeris_core::retrieval::mock::{HashEmbedder, OverlapReranker};
@@ -380,5 +380,70 @@ impl LawProvider for FakeLawProvider {
             return Ok(self.ustdv_doc.clone());
         }
         Err(FetchLawError::NotFound)
+    }
+}
+
+/// A `CaseLawProvider` test double: `search` always returns one fixed
+/// hit, `get` returns a fixed document for [`Self::ID`] and
+/// [`CaseLawError::NotFound`] for anything else, standing in for Open
+/// Legal Data without a network call.
+pub struct FakeCaseLawProvider {
+    failing: std::sync::atomic::AtomicBool,
+}
+
+impl FakeCaseLawProvider {
+    pub const ID: &'static str = "208571";
+
+    pub fn new() -> Self {
+        Self {
+            failing: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Makes every subsequent call fail, standing in for an unreachable
+    /// upstream.
+    pub fn set_failing(&self, failing: bool) {
+        self.failing
+            .store(failing, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl CaseLawProvider for FakeCaseLawProvider {
+    async fn search(&self, _query: &str, limit: usize) -> Result<Vec<CaseHit>, CaseLawError> {
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CaseLawError::Network("fake provider set to fail".into()));
+        }
+        Ok(vec![CaseHit {
+            id: Self::ID.to_string(),
+            court: "FGK".to_string(),
+            date: Some("2012-06-26".to_string()),
+            decision_type: Some("Urteil".to_string()),
+            snippets: vec!["… Kleinunternehmer …".to_string()],
+            url: "https://de.openlegaldata.io/case/fg-koln-2012-06-26-3-k-296107/".to_string(),
+        }]
+        .into_iter()
+        .take(limit)
+        .collect())
+    }
+
+    async fn get(&self, id: &str) -> Result<CaseDocument, CaseLawError> {
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CaseLawError::Network("fake provider set to fail".into()));
+        }
+        if id != Self::ID {
+            return Err(CaseLawError::NotFound);
+        }
+        Ok(CaseDocument {
+            id: Self::ID.to_string(),
+            slug: "fg-koln-2012-06-26-3-k-296107".to_string(),
+            court_name: "Finanzgericht Köln".to_string(),
+            file_number: Some("3 K 2961/07".to_string()),
+            date: Some("2012-06-26".to_string()),
+            decision_type: Some("Urteil".to_string()),
+            ecli: Some("ECLI:DE:FGK:2012:0626.3K2961.07.00".to_string()),
+            text: "Die Klage wird abgewiesen.".to_string(),
+            url: "https://de.openlegaldata.io/case/fg-koln-2012-06-26-3-k-296107/".to_string(),
+        })
     }
 }

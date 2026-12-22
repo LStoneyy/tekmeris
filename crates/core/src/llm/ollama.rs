@@ -16,12 +16,16 @@ pub struct OllamaProvider {
 }
 
 impl OllamaProvider {
-    pub fn new(client: reqwest::Client, base_url: impl Into<String>) -> Self {
+    pub fn new(
+        client: reqwest::Client,
+        quiet_client: reqwest::Client,
+        base_url: impl Into<String>,
+    ) -> Self {
         let raw = base_url.into();
         let trimmed = raw.trim_end_matches('/');
         let native_base = trimmed.strip_suffix("/v1").unwrap_or(trimmed).to_string();
         let v1_base = format!("{native_base}/v1");
-        let compat = OpenAiCompatProvider::new(client.clone(), v1_base, None);
+        let compat = OpenAiCompatProvider::new(client.clone(), quiet_client, v1_base, None);
         Self {
             client,
             native_base,
@@ -117,17 +121,19 @@ mod tests {
 
     #[test]
     fn normalizes_base_url_with_v1_suffix() {
-        let client =
-            crate::llm::http_client::build_client(crate::llm::http_client::HttpTimeouts::default());
-        let p = OllamaProvider::new(client, "http://host:11434/v1/");
+        let timeouts = crate::llm::http_client::HttpTimeouts::default();
+        let client = crate::llm::http_client::build_client(timeouts);
+        let quiet_client = crate::llm::http_client::build_quiet_client(timeouts);
+        let p = OllamaProvider::new(client, quiet_client, "http://host:11434/v1/");
         assert_eq!(p.native_base, "http://host:11434");
     }
 
     #[test]
     fn normalizes_base_url_without_v1_suffix() {
-        let client =
-            crate::llm::http_client::build_client(crate::llm::http_client::HttpTimeouts::default());
-        let p = OllamaProvider::new(client, "http://host:11434");
+        let timeouts = crate::llm::http_client::HttpTimeouts::default();
+        let client = crate::llm::http_client::build_client(timeouts);
+        let quiet_client = crate::llm::http_client::build_quiet_client(timeouts);
+        let p = OllamaProvider::new(client, quiet_client, "http://host:11434");
         assert_eq!(p.native_base, "http://host:11434");
     }
 

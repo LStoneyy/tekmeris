@@ -93,13 +93,23 @@ pub struct AppState {
 }
 
 /// Default factory used outside tests: picks the provider implementation
-/// by `kind`.
-pub fn default_provider_factory(client: reqwest::Client) -> ProviderFactory {
+/// by `kind`. `quiet_client` has no idle/read timeout and is used only for
+/// the non-streamed chat request, which stays silent until the whole
+/// answer is ready.
+pub fn default_provider_factory(
+    client: reqwest::Client,
+    quiet_client: reqwest::Client,
+) -> ProviderFactory {
     Arc::new(move |record: &ProviderRecord| -> Arc<dyn LlmProvider> {
         match record.kind.as_str() {
-            "ollama" => Arc::new(OllamaProvider::new(client.clone(), record.base_url.clone())),
+            "ollama" => Arc::new(OllamaProvider::new(
+                client.clone(),
+                quiet_client.clone(),
+                record.base_url.clone(),
+            )),
             _ => Arc::new(OpenAiCompatProvider::new(
                 client.clone(),
+                quiet_client.clone(),
                 record.base_url.clone(),
                 record.api_key.clone(),
             )),

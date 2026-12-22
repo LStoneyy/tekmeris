@@ -26,9 +26,11 @@ impl Default for HttpTimeouts {
     fn default() -> Self {
         Self {
             connect: Duration::from_secs(10),
-            // A non-streamed answer sends nothing at all until it is
-            // complete, so the idle limit must not undercut CHAT_TIMEOUT.
-            idle: CHAT_TIMEOUT,
+            // A stalled *streamed* response must not take minutes to give
+            // up on; non-streamed chat, which sends nothing until it is
+            // complete, uses the separate quiet client instead (see
+            // `build_quiet_client`).
+            idle: Duration::from_secs(120),
         }
     }
 }
@@ -41,6 +43,19 @@ pub fn build_client(timeouts: HttpTimeouts) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(timeouts.connect)
         .read_timeout(timeouts.idle)
+        .user_agent(user_agent())
+        .build()
+        .expect("http client builder is infallible with these options")
+}
+
+/// Builds a client for requests that may stay silent for a long time on
+/// purpose, such as a non-streamed chat completion (nothing arrives until
+/// the whole answer is ready). Same connect timeout and user agent as
+/// `build_client`, but no `read_timeout`: the caller's own `.timeout(...)`
+/// on the request (e.g. `CHAT_TIMEOUT`) is the only ceiling.
+pub fn build_quiet_client(timeouts: HttpTimeouts) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(timeouts.connect)
         .user_agent(user_agent())
         .build()
         .expect("http client builder is infallible with these options")
@@ -61,9 +76,9 @@ mod tests {
     }
 
     #[test]
-    fn idle_limit_does_not_undercut_the_request_limit() {
+    fn idle_limit_is_short_so_a_stalled_stream_fails_fast() {
         let t = HttpTimeouts::default();
         assert_eq!(t.connect, Duration::from_secs(10));
-        assert!(t.idle >= CHAT_TIMEOUT);
+        assert_eq!(t.idle, Duration::from_secs(120));
     }
 }

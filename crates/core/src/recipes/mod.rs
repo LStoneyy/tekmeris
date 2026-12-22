@@ -111,7 +111,7 @@ pub async fn decide<T: DeserializeOwned>(
     // A model that supports it is bound to the schema itself: left to a
     // plain "answer in JSON", models invent their own structure and key
     // names. Every model additionally sees the schema in the prompt.
-    let response_format = if capabilities.map(|c| c.json_schema).unwrap_or(false) {
+    let mut response_format = if capabilities.map(|c| c.json_schema).unwrap_or(false) {
         Some(serde_json::json!({
             "type": "json_schema",
             "json_schema": { "name": "decision", "strict": true, "schema": schema }
@@ -138,10 +138,30 @@ pub async fn decide<T: DeserializeOwned>(
             temperature: Some(0.2),
             ..Default::default()
         };
-        let response = provider
-            .chat(request)
-            .await
-            .map_err(|e| RecipeError::Llm(e.to_string()))?;
+        let response = match provider.chat(request).await {
+            Ok(response) => response,
+            // A strict `response_format` is occasionally what makes a
+            // provider reject the request outright (an unsupported
+            // schema shape, a model that lies about supporting it,
+            // etc.). The schema is already spelled out in the system
+            // prompt, so on the very first attempt it's worth one retry
+            // without it before giving up on the whole call.
+            Err(_) if attempt == 0 && response_format.is_some() => {
+                response_format = None;
+                let fallback_request = ChatRequest {
+                    model: model.to_string(),
+                    messages: messages.clone(),
+                    response_format: None,
+                    temperature: Some(0.2),
+                    ..Default::default()
+                };
+                provider
+                    .chat(fallback_request)
+                    .await
+                    .map_err(|e| RecipeError::Llm(e.to_string()))?
+            }
+            Err(e) => return Err(RecipeError::Llm(e.to_string())),
+        };
         tracing::debug!(attempt, reply = %response.content, "recipe decision reply");
 
         if let Some(value) =
@@ -214,6 +234,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(decision.queries, vec!["repariert"]);
+    }
+
+    #[tokio::test]
+    async fn retries_once_without_response_format_after_a_first_attempt_provider_error() {
+        let provider_impl = Arc::new(MockProvider::new());
+        provider_impl.push_response_error(crate::llm::LlmError::Api {
+            status: 400,
+            message: "unsupported response_format".into(),
+        });
+        provider_impl.push_response(ChatResponse {
+            content: r#"{"queries": ["fallback"]}"#.to_string(),
+            ..Default::default()
+        });
+        let provider: Arc<dyn LlmProvider> = provider_impl.clone();
+        let capabilities = ModelCapabilities {
+            json_schema: true,
+            ..Default::default()
+        };
+
+        let decision: Decision = decide(
+            &provider,
+            "m",
+            Some(&capabilities),
+            "sys",
+            "user",
+            &schema(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(decision.queries, vec!["fallback"]);
+
+        let sent = provider_impl.received_chat_requests();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].response_format.is_some());
+        assert!(sent[1].response_format.is_none());
+    }
+
+    #[tokio::test]
+    async fn gives_up_with_llm_error_when_the_fallback_also_fails() {
+        let provider_impl = MockProvider::new();
+        provider_impl.push_response_error(crate::llm::LlmError::Api {
+            status: 400,
+            message: "unsupported response_format".into(),
+        });
+        provider_impl.push_response_error(crate::llm::LlmError::Http("connection reset".into()));
+        let provider: Arc<dyn LlmProvider> = Arc::new(provider_impl);
+        let capabilities = ModelCapabilities {
+            json_schema: true,
+            ..Default::default()
+        };
+
+        let result: Result<Decision, RecipeError> = decide(
+            &provider,
+            "m",
+            Some(&capabilities),
+            "sys",
+            "user",
+            &schema(),
+        )
+        .await;
+        assert!(matches!(result, Err(RecipeError::Llm(_))));
     }
 
     #[tokio::test]

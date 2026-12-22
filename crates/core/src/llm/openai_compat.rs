@@ -13,6 +13,10 @@ use super::{
 /// surface Ollama exposes).
 pub struct OpenAiCompatProvider {
     client: reqwest::Client,
+    /// Used only for the non-streamed `chat` request, which stays silent
+    /// until the whole answer is ready and so needs no idle/read timeout
+    /// (its own `.timeout(CHAT_TIMEOUT)` is the ceiling instead).
+    quiet_client: reqwest::Client,
     base_url: String,
     api_key: Option<String>,
 }
@@ -20,12 +24,14 @@ pub struct OpenAiCompatProvider {
 impl OpenAiCompatProvider {
     pub fn new(
         client: reqwest::Client,
+        quiet_client: reqwest::Client,
         base_url: impl Into<String>,
         api_key: Option<String>,
     ) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_string();
         Self {
             client,
+            quiet_client,
             base_url,
             api_key,
         }
@@ -215,7 +221,7 @@ impl LlmProvider for OpenAiCompatProvider {
     async fn chat(&self, request: ChatRequest) -> Result<ChatResponse, LlmError> {
         let body = Self::body(&request, false);
         let resp = self
-            .authorize(self.client.post(self.url("/chat/completions")))
+            .authorize(self.quiet_client.post(self.url("/chat/completions")))
             .json(&body)
             .timeout(CHAT_TIMEOUT)
             .send()

@@ -118,8 +118,10 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
     if let Err(err) = db_assets::fail_interrupted_versions(&pool, INTERRUPTED_MESSAGE).await {
         tracing::error!(error = %err, "failed to mark interrupted asset versions as failed");
     }
-    let http_client = http_client::build_client(http_client::HttpTimeouts::default());
-    let provider_factory = state::default_provider_factory(http_client.clone());
+    let timeouts = http_client::HttpTimeouts::default();
+    let http_client = http_client::build_client(timeouts);
+    let quiet_client = http_client::build_quiet_client(timeouts);
+    let provider_factory = state::default_provider_factory(http_client.clone(), quiet_client);
     let ingestor = Arc::new(ChainIngestor::new(pool.clone(), http_client.clone()));
 
     let (embedder, reranker) =
