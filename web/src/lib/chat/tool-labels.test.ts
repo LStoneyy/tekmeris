@@ -48,4 +48,11 @@ describe('toolRunHeadlineArgument', () => {
 		expect(toolRunHeadlineArgument({})).toBeNull();
 		expect(toolRunHeadlineArgument('text')).toBeNull();
 	});
+
+	it('names the legal tools', () => {
+		expect(toolRunLabel('legal_search_cases')).toBe('Urteile gesucht');
+		expect(toolRunLabel('legal_get_case')).toBe('Urteil gelesen');
+		expect(toolRunLabel('search_laws')).toBe('Gesetze gesucht');
+		expect(toolRunLabel('add_law')).toBe('Gesetz hinzugefügt');
+	});
 });

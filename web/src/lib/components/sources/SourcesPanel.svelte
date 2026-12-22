@@ -329,7 +329,7 @@
 							{:else}
 								<button
 									type="button"
-									class="truncate text-left text-sm font-medium hover:underline"
+									class="max-w-full text-left text-sm font-medium break-words hover:underline"
 									title="Titel bearbeiten"
 									onclick={() => startRename(source)}
 								>

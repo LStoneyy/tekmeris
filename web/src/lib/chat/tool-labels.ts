@@ -9,7 +9,11 @@ const TOOL_LABELS: Record<string, string> = {
 	replace_in_document: 'Textstelle im Dokument ersetzt',
 	edit_slide: 'Folie bearbeitet',
 	add_slide: 'Folie hinzugefügt',
-	remove_slide: 'Folie entfernt'
+	remove_slide: 'Folie entfernt',
+	search_laws: 'Gesetze gesucht',
+	add_law: 'Gesetz hinzugefügt',
+	legal_search_cases: 'Urteile gesucht',
+	legal_get_case: 'Urteil gelesen'
 };
 
 export function toolRunLabel(tool: string): string {
