@@ -10,6 +10,7 @@ import {
 	listChats,
 	listMessages,
 	streamChatMessage,
+	streamInvoiceItemsResearch,
 	streamLiteratureReview,
 	streamSlidesFromOutline,
 	streamThesisScaffold,
@@ -19,6 +20,7 @@ import {
 import type {
 	Chat,
 	ChatStreamEvent,
+	InvoiceItemsInput,
 	LiteratureReviewInput,
 	Project,
 	SlidesFromOutlineInput,
@@ -220,6 +222,14 @@ export class WorkspaceStore {
 			return;
 		}
 		await this.runStream(chatId, (signal) => streamSlidesFromOutline(chatId, input, { signal }));
+	}
+
+	async runInvoiceItemsResearch(input: InvoiceItemsInput): Promise<void> {
+		const chatId = await this.ensureChat();
+		if (!chatId) {
+			return;
+		}
+		await this.runStream(chatId, (signal) => streamInvoiceItemsResearch(chatId, input, { signal }));
 	}
 
 	// Resolves to the chat a send should land in, creating one first if

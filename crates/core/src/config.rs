@@ -25,6 +25,10 @@ pub struct Config {
     /// used for `.pptx` slide deck rendering. `None` falls back to
     /// searching the server process's `PATH` for `officecli` at startup.
     pub officecli_program: Option<PathBuf>,
+    /// Alternate base URL for the law database (from `TEKMERIS_LAW_BASE_URL`),
+    /// used to point `GiiLawProvider` at a local stand-in in tests. `None`
+    /// falls back to `legal::provider::DEFAULT_BASE_URL`.
+    pub law_base_url: Option<String>,
 }
 
 impl Config {
@@ -55,6 +59,7 @@ mod tests {
             local_models: true,
             tectonic_program: None,
             officecli_program: None,
+            law_base_url: None,
         };
         assert_eq!(
             cfg.db_path(),

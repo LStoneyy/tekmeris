@@ -19,6 +19,8 @@ import type {
 	FlashcardsResult,
 	GenerateScopeRequest,
 	HealthStatus,
+	InvoiceItemsInput,
+	LawHit,
 	LitRecord,
 	LitSearchResult,
 	LiteratureReviewInput,
@@ -281,6 +283,22 @@ export function createWebSource(projectId: string, url: string): Promise<Source>
 		method: 'POST',
 		body: { url }
 	});
+}
+
+export function searchLaws(query: string): Promise<LawHit[]> {
+	const params = new URLSearchParams({ query });
+	return request<LawHit[]>(`/api/laws?${params.toString()}`);
+}
+
+export function addLawSource(projectId: string, slug: string): Promise<Source> {
+	return request<Source>(`/api/projects/${projectId}/sources/law`, {
+		method: 'POST',
+		body: { slug }
+	});
+}
+
+export function refreshLawSource(sourceId: string): Promise<Source> {
+	return request<Source>(`/api/sources/${sourceId}/refresh-law`, { method: 'POST' });
 }
 
 export function getSource(id: string): Promise<Source> {
@@ -915,6 +933,14 @@ export function streamSlidesFromOutline(
 	options: { signal?: AbortSignal } = {}
 ): AsyncGenerator<ChatStreamEvent> {
 	return streamRecipe(chatId, 'slides_from_outline', input, options);
+}
+
+export function streamInvoiceItemsResearch(
+	chatId: string,
+	input: InvoiceItemsInput,
+	options: { signal?: AbortSignal } = {}
+): AsyncGenerator<ChatStreamEvent> {
+	return streamRecipe(chatId, 'invoice_items_research', input, options);
 }
 
 // --- documents --------------------------------------------------------

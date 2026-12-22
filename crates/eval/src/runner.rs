@@ -95,6 +95,7 @@ async fn run_inner(
         // LaTeX/Office asset rendering is irrelevant to the eval tool.
         tectonic_program: None,
         officecli_program: None,
+        law_base_url: None,
     };
 
     let mut state = tekmeris_core::build_state(&core_config).await?;

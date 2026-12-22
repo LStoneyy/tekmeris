@@ -50,6 +50,7 @@ pub fn build_core_config(data_dir: PathBuf, bind: SocketAddr, token: String) -> 
         // `PATH`.
         tectonic_program: None,
         officecli_program: None,
+        law_base_url: None,
     }
 }
 

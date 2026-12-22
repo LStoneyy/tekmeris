@@ -190,6 +190,7 @@ async fn build_inner(token: Option<&str>, cors_origins: &[&str], with_embedder: 
         local_models: false,
         tectonic_program: None,
         officecli_program: None,
+        law_base_url: None,
     };
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");

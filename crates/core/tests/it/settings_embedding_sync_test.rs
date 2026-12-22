@@ -36,6 +36,7 @@ async fn build_state_with_remote_embedder(data_dir: &std::path::Path) -> AppStat
         local_models: false,
         tectonic_program: None,
         officecli_program: None,
+        law_base_url: None,
     };
     vector::ensure_vec_extension_registered();
     let pool = db::init_pool(&config).await.expect("init pool");

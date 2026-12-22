@@ -166,7 +166,10 @@ pub async fn build_state(config: &Config) -> anyhow::Result<AppState> {
         renderer: Arc::new(crate::docs::typst::LocalTypstRenderer),
         latex,
         office,
-        laws: Arc::new(crate::legal::GiiLawProvider::default()),
+        laws: Arc::new(match &config.law_base_url {
+            Some(base_url) => crate::legal::GiiLawProvider::new(base_url.clone()),
+            None => crate::legal::GiiLawProvider::default(),
+        }),
         cases: Arc::new(crate::legal::OpenLegalDataProvider::default()),
     };
 

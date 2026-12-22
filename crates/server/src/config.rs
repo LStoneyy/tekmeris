@@ -60,6 +60,7 @@ pub fn load_config(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Confi
 
     let tectonic_program = env("TEKMERIS_TECTONIC").map(PathBuf::from);
     let officecli_program = env("TEKMERIS_OFFICECLI").map(PathBuf::from);
+    let law_base_url = env("TEKMERIS_LAW_BASE_URL");
 
     Ok(Config {
         data_dir,
@@ -69,6 +70,7 @@ pub fn load_config(env: impl Fn(&str) -> Option<String>) -> anyhow::Result<Confi
         local_models,
         tectonic_program,
         officecli_program,
+        law_base_url,
     })
 }
 
@@ -194,6 +196,22 @@ mod tests {
         assert_eq!(
             cfg.tectonic_program,
             Some(PathBuf::from("/opt/bin/tectonic"))
+        );
+    }
+
+    #[test]
+    fn law_base_url_defaults_to_none_and_is_set_from_env() {
+        let cfg = load_config(env_map(&[])).unwrap();
+        assert_eq!(cfg.law_base_url, None);
+
+        let cfg = load_config(env_map(&[(
+            "TEKMERIS_LAW_BASE_URL",
+            "http://127.0.0.1:4455/gii",
+        )]))
+        .unwrap();
+        assert_eq!(
+            cfg.law_base_url,
+            Some("http://127.0.0.1:4455/gii".to_string())
         );
     }
 

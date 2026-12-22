@@ -347,6 +347,32 @@ export type SlidesFromOutlineInput = {
 	slides?: number;
 };
 
+// --- legal / invoice recipes ------------------------------------------
+
+export type LawHit = { slug: string; title: string };
+
+export type InvoiceSupplyKind = 'service' | 'goods';
+export type InvoiceCustomer =
+	'inland_business' | 'inland_private' | 'eu_business' | 'eu_private' | 'third_country';
+export type InvoiceTaxStatus = 'kleinunternehmer' | 'regelbesteuerung';
+
+export type InvoiceItemsInput = {
+	service: string;
+	supply_kind: InvoiceSupplyKind;
+	customer: InvoiceCustomer;
+	tax_status: InvoiceTaxStatus;
+	notes?: string;
+};
+
+// Parsed shape of a law source's `meta.law` (the rest of `meta` is opaque).
+export type LawSourceMeta = {
+	slug: string;
+	abbreviation: string;
+	build_date: string;
+	status_note: string | null;
+	checked_at: string;
+};
+
 // --- literature search ------------------------------------------------
 
 export type LitAuthor = { family: string | null; given: string | null };
