@@ -2,12 +2,86 @@
 // suite. No dependencies on purpose: it just needs to speak enough of the
 // /v1 surface for the capability probe and the chat flow to work. It also
 // answers a tiny SearXNG-shaped `/search` route so the web-search settings
-// and tool-card specs have something real to hit.
+// and tool-card specs have something real to hit, and a tiny
+// gesetze-im-internet.de stand-in under `/gii` (index + per-law zip) for
+// the legal e2e spec.
 import http from 'node:http';
+import { crc32 } from 'node:zlib';
+import { readFileSync } from 'node:fs';
 
 const port = Number(process.env.MOCK_LLM_PORT ?? 4319);
 
 const MODELS = ['mock-main', 'mock-fast'];
+
+const USTG_XML = readFileSync(
+	new URL('../../crates/core/tests/fixtures/laws/ustg-excerpt.xml', import.meta.url)
+);
+const USTDV_XML = readFileSync(new URL('./fixtures/laws/ustdv-excerpt.xml', import.meta.url));
+
+const GII_INDEX = `<?xml version="1.0" encoding="UTF-8" ?><!DOCTYPE items SYSTEM "http://www.gesetze-im-internet.de/dtd/1.0/gii-toc.dtd">
+<items>
+<item><title>Umsatzsteuergesetz</title><link>http://127.0.0.1:${port}/gii/ustg_1980/xml.zip</link></item>
+<item><title>Umsatzsteuer-Durchführungsverordnung</title><link>http://127.0.0.1:${port}/gii/ustdv_1980/xml.zip</link></item>
+</items>`;
+
+// Builds a minimal, uncompressed (stored) single-entry ZIP archive, so the
+// server's `xml.zip` download has something real to unpack without pulling
+// in a zip-writing dependency.
+function buildStoredZip(entryName, data) {
+	const nameBuf = Buffer.from(entryName, 'utf8');
+	const crc = crc32(data) >>> 0;
+	const size = data.length;
+
+	const localHeader = Buffer.alloc(30);
+	localHeader.writeUInt32LE(0x04034b50, 0);
+	localHeader.writeUInt16LE(20, 4); // version needed
+	localHeader.writeUInt16LE(0, 6); // flags
+	localHeader.writeUInt16LE(0, 8); // method: stored
+	localHeader.writeUInt16LE(0, 10); // mod time
+	localHeader.writeUInt16LE(0, 12); // mod date
+	localHeader.writeUInt32LE(crc, 14);
+	localHeader.writeUInt32LE(size, 18); // compressed size
+	localHeader.writeUInt32LE(size, 22); // uncompressed size
+	localHeader.writeUInt16LE(nameBuf.length, 26);
+	localHeader.writeUInt16LE(0, 28); // extra length
+
+	const centralHeader = Buffer.alloc(46);
+	centralHeader.writeUInt32LE(0x02014b50, 0);
+	centralHeader.writeUInt16LE(20, 4); // version made by
+	centralHeader.writeUInt16LE(20, 6); // version needed
+	centralHeader.writeUInt16LE(0, 8); // flags
+	centralHeader.writeUInt16LE(0, 10); // method: stored
+	centralHeader.writeUInt16LE(0, 12); // mod time
+	centralHeader.writeUInt16LE(0, 14); // mod date
+	centralHeader.writeUInt32LE(crc, 16);
+	centralHeader.writeUInt32LE(size, 20); // compressed size
+	centralHeader.writeUInt32LE(size, 24); // uncompressed size
+	centralHeader.writeUInt16LE(nameBuf.length, 28);
+	centralHeader.writeUInt16LE(0, 30); // extra length
+	centralHeader.writeUInt16LE(0, 32); // comment length
+	centralHeader.writeUInt16LE(0, 34); // disk number start
+	centralHeader.writeUInt16LE(0, 36); // internal attrs
+	centralHeader.writeUInt32LE(0, 38); // external attrs
+	centralHeader.writeUInt32LE(0, 42); // relative offset of local header
+
+	const localEntry = Buffer.concat([localHeader, nameBuf, data]);
+	const centralEntry = Buffer.concat([centralHeader, nameBuf]);
+
+	const endRecord = Buffer.alloc(22);
+	endRecord.writeUInt32LE(0x06054b50, 0);
+	endRecord.writeUInt16LE(0, 4); // disk number
+	endRecord.writeUInt16LE(0, 6); // disk with cd
+	endRecord.writeUInt16LE(1, 8); // entries on this disk
+	endRecord.writeUInt16LE(1, 10); // total entries
+	endRecord.writeUInt32LE(centralEntry.length, 12); // size of cd
+	endRecord.writeUInt32LE(localEntry.length, 16); // offset of cd
+	endRecord.writeUInt16LE(0, 20); // comment length
+
+	return Buffer.concat([localEntry, centralEntry, endRecord]);
+}
+
+const USTG_ZIP = buildStoredZip('ustg_1980.xml', USTG_XML);
+const USTDV_ZIP = buildStoredZip('ustdv_1980.xml', USTDV_XML);
 
 function readBody(req) {
 	return new Promise((resolve, reject) => {
@@ -253,6 +327,56 @@ function verificationResponse(messages) {
 	};
 }
 
+// Recognises the `invoice_items_research` recipe's analysis request by a
+// distinctive phrase from its system prompt (see `ANALYSIS_SYSTEM_PROMPT`
+// in the Rust core).
+function isInvoiceAnalysisRequest(messages) {
+	return (messages ?? []).some(
+		(message) =>
+			message.role === 'system' &&
+			typeof message.content === 'string' &&
+			message.content.includes(
+				'Du recherchierst Pflichtangaben und zulässige Positionen für Rechnungen'
+			)
+	);
+}
+
+function invoiceAnalysisResponse() {
+	const payload = {
+		positions: [
+			{
+				label: 'Beratungsleistung',
+				description: 'Dienstleistung gegenüber einem inländischen Unternehmen.',
+				tax_treatment: 'steuerpflichtig',
+				refs: ['S1']
+			}
+		],
+		mandatory_details: [
+			{
+				label: 'Vollständiger Name und Anschrift',
+				explanation: 'Name und Anschrift von leistendem Unternehmer und Leistungsempfänger.',
+				refs: ['S1']
+			},
+			{
+				label: 'Hinweis auf Kleinunternehmerregelung',
+				explanation: 'Hinweis, dass keine Umsatzsteuer ausgewiesen wird.',
+				refs: ['S1']
+			}
+		],
+		notes: [{ text: 'Angaben ohne Gewähr für den Einzelfall.', refs: ['S1'] }]
+	};
+	return {
+		id: 'mock-invoice-analysis',
+		choices: [
+			{
+				index: 0,
+				message: { role: 'assistant', content: JSON.stringify(payload) },
+				finish_reason: 'stop'
+			}
+		]
+	};
+}
+
 function offersTool(body, name) {
 	return Array.isArray(body.tools) && body.tools.some((t) => t?.function?.name === name);
 }
@@ -385,6 +509,24 @@ const server = http.createServer(async (req, res) => {
 		return;
 	}
 
+	// Stand-in for gesetze-im-internet.de, used by the legal e2e spec via
+	// `TEKMERIS_LAW_BASE_URL=http://127.0.0.1:<port>/gii`.
+	if (req.method === 'GET' && req.url === '/gii/gii-toc.xml') {
+		res.writeHead(200, { 'Content-Type': 'application/xml' });
+		res.end(GII_INDEX);
+		return;
+	}
+	if (req.method === 'GET' && req.url === '/gii/ustg_1980/xml.zip') {
+		res.writeHead(200, { 'Content-Type': 'application/zip' });
+		res.end(USTG_ZIP);
+		return;
+	}
+	if (req.method === 'GET' && req.url === '/gii/ustdv_1980/xml.zip') {
+		res.writeHead(200, { 'Content-Type': 'application/zip' });
+		res.end(USTDV_ZIP);
+		return;
+	}
+
 	// Tiny SearXNG-compatible JSON search endpoint, used by the search
 	// settings and web-search tool specs.
 	if (req.method === 'GET' && req.url.startsWith('/search')) {
@@ -480,6 +622,12 @@ const server = http.createServer(async (req, res) => {
 		if (isQuizGenerationRequest(body.messages)) {
 			res.writeHead(200, { 'Content-Type': 'application/json' });
 			res.end(JSON.stringify(quizGenerationResponse(body.messages)));
+			return;
+		}
+
+		if (isInvoiceAnalysisRequest(body.messages)) {
+			res.writeHead(200, { 'Content-Type': 'application/json' });
+			res.end(JSON.stringify(invoiceAnalysisResponse()));
 			return;
 		}
 

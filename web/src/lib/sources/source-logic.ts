@@ -152,10 +152,16 @@ export function lawSourceMeta(source: Source): LawSourceMeta | null {
 	return law ?? null;
 }
 
-// Formats a law's build date (an ISO date, optionally with a time part) as
-// "Stand: dd.mm.yyyy". Splitting the string instead of using `Date` avoids
-// any timezone shift around midnight.
+// Formats a law's build date as "Stand: dd.mm.yyyy". Accepts an ISO date
+// (optionally with a time part) as well as gesetze-im-internet.de's own
+// `builddate` format (a plain `yyyymmddhhmmss` digit string). Splitting the
+// string instead of using `Date` avoids any timezone shift around midnight.
 export function lawStandLabel(buildDate: string): string | null {
+	const digits = buildDate.match(/^(\d{4})(\d{2})(\d{2})\d*$/);
+	if (digits) {
+		const [, year, month, day] = digits;
+		return `Stand: ${day}.${month}.${year}`;
+	}
 	const [year, month, day] = buildDate.split('T')[0].split('-');
 	if (!year || !month || !day) {
 		return null;

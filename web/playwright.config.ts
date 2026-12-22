@@ -36,7 +36,11 @@ export default defineConfig({
 		{
 			command: `node ./e2e/start-server.mjs`,
 			url: `http://${SERVER_BIND}/api/health`,
-			env: { TEKMERIS_E2E_BIND: SERVER_BIND, TEKMERIS_E2E_TOKEN: SERVER_TOKEN },
+			env: {
+				TEKMERIS_E2E_BIND: SERVER_BIND,
+				TEKMERIS_E2E_TOKEN: SERVER_TOKEN,
+				TEKMERIS_E2E_LAW_BASE_URL: `http://127.0.0.1:${MOCK_LLM_PORT}/gii`
+			},
 			reuseExistingServer: false,
 			stdout: 'pipe',
 			stderr: 'pipe'

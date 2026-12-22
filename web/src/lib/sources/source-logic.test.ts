@@ -219,6 +219,10 @@ describe('lawStandLabel', () => {
 		expect(lawStandLabel('2024-01-05T12:00:00Z')).toBe('Stand: 05.01.2024');
 	});
 
+	it('formats a gesetze-im-internet.de builddate digit string', () => {
+		expect(lawStandLabel('20261123220014')).toBe('Stand: 23.11.2026');
+	});
+
 	it('returns null for an unparseable date', () => {
 		expect(lawStandLabel('')).toBeNull();
 	});

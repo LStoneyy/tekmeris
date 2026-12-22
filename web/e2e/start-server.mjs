@@ -13,6 +13,7 @@ const binary = join(here, '..', '..', 'target', 'debug', 'tekmeris');
 const dataDir = mkdtempSync(join(tmpdir(), 'tekmeris-e2e-'));
 const bind = process.env.TEKMERIS_E2E_BIND ?? '127.0.0.1:8791';
 const token = process.env.TEKMERIS_E2E_TOKEN ?? 'e2e-token';
+const lawBaseUrl = process.env.TEKMERIS_E2E_LAW_BASE_URL ?? 'http://127.0.0.1:4319/gii';
 
 const child = spawn(binary, [], {
 	env: {
@@ -21,7 +22,10 @@ const child = spawn(binary, [], {
 		TEKMERIS_BIND: bind,
 		TEKMERIS_TOKEN: token,
 		// No model downloads in tests; search runs on full text.
-		TEKMERIS_LOCAL_MODELS: 'off'
+		TEKMERIS_LOCAL_MODELS: 'off',
+		// Points the law provider at the mock gesetze-im-internet.de stand-in
+		// instead of the real network.
+		TEKMERIS_LAW_BASE_URL: lawBaseUrl
 	},
 	stdio: 'inherit'
 });
