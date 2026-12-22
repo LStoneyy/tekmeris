@@ -704,7 +704,13 @@ async fn creating_a_pptx_deck_renders_in_the_background_and_serves_the_file() {
     assert_eq!(resp.status(), StatusCode::CREATED);
     let body = body_json(resp).await;
     assert_eq!(body["asset"]["title"], "Projektupdate");
-    assert_eq!(body["asset"]["status"], "rendering");
+    // The stand-in program finishes within milliseconds, so the response
+    // may already report the finished deck.
+    let status = body["asset"]["status"].as_str().unwrap();
+    assert!(
+        status == "rendering" || status == "ready",
+        "status was {status}"
+    );
     let asset_id = body["asset"]["id"].as_str().unwrap().to_string();
 
     let detail = wait_until_rendered(&app.router, &asset_id).await;
