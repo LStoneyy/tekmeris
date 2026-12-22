@@ -3,7 +3,7 @@
 //! tested without spinning up a window or a listener.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rand::Rng;
 use tekmeris_core::Config;
@@ -37,19 +37,41 @@ pub fn resolve_data_dir(app_data_dir: PathBuf, env_override: Option<String>) -> 
     }
 }
 
+/// Resolves an external tool bundled as a Tauri `externalBin` sidecar:
+/// Tauri places those next to the running executable, stripped of their
+/// target-triple suffix (e.g. `binaries/tectonic-aarch64-apple-darwin`
+/// becomes `tectonic` beside the app binary). Returns `None` when `dir`
+/// doesn't contain a file with that name, leaving the caller to fall back
+/// to searching `PATH`.
+pub fn resolve_bundled_tool(dir: &Path, name: &str) -> Option<PathBuf> {
+    let candidate = dir.join(name);
+    candidate.is_file().then_some(candidate)
+}
+
 /// Builds the core `Config` for a single run of the embedded server.
 pub fn build_core_config(data_dir: PathBuf, bind: SocketAddr, token: String) -> Config {
+    // Tauri's `externalBin` places `tectonic`/`officecli` next to the app
+    // executable; fall back to `None` (searching `PATH`) when they're not
+    // there, e.g. in a dev build without `scripts/fetch-tools.sh`.
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let (tectonic_program, officecli_program) = match &exe_dir {
+        Some(dir) => (
+            resolve_bundled_tool(dir, "tectonic"),
+            resolve_bundled_tool(dir, "officecli"),
+        ),
+        None => (None, None),
+    };
+
     Config {
         data_dir,
         bind,
         token: Some(token),
         cors_origins: app_cors_origins(),
         local_models: true,
-        // No `TEKMERIS_TECTONIC`/`TEKMERIS_OFFICECLI` wiring for the
-        // embedded app yet; both fall back to searching the process
-        // `PATH`.
-        tectonic_program: None,
-        officecli_program: None,
+        tectonic_program,
+        officecli_program,
         law_base_url: None,
     }
 }
@@ -89,6 +111,29 @@ mod tests {
     fn missing_env_override_falls_back_to_app_data_dir() {
         let resolved = resolve_data_dir(PathBuf::from("/app-data"), None);
         assert_eq!(resolved, PathBuf::from("/app-data"));
+    }
+
+    #[test]
+    fn resolve_bundled_tool_finds_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tectonic"), []).unwrap();
+        assert_eq!(
+            resolve_bundled_tool(dir.path(), "tectonic"),
+            Some(dir.path().join("tectonic"))
+        );
+    }
+
+    #[test]
+    fn resolve_bundled_tool_returns_none_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(resolve_bundled_tool(dir.path(), "officecli"), None);
+    }
+
+    #[test]
+    fn resolve_bundled_tool_returns_none_for_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("officecli")).unwrap();
+        assert_eq!(resolve_bundled_tool(dir.path(), "officecli"), None);
     }
 
     #[test]

@@ -15,6 +15,43 @@ COPY web/ ./
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm build
 
+# --- External tools (Tectonic, OfficeCLI) --------------------------------
+FROM debian:trixie-slim AS tools
+
+ARG TARGETARCH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tools
+
+# Pinned releases, each verified against its published SHA-256 before use.
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) \
+            tectonic_triple=x86_64-unknown-linux-musl; \
+            tectonic_sha=8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7; \
+            officecli_asset=officecli-linux-x64; \
+            officecli_sha=cd86f8811322388cbc3790f720aa712271182b467b94b21cc4e32b7d124e9396 \
+            ;; \
+        arm64) \
+            tectonic_triple=aarch64-unknown-linux-musl; \
+            tectonic_sha=b10954a95404f3ab2328d2fa59a5ebab8e657f893fab096f98be8db7c0c979b8; \
+            officecli_asset=officecli-linux-arm64; \
+            officecli_sha=c70f153ade9e0a141b5054f6aa9b98b26d2066de121c35da9541cf25f5d30c48 \
+            ;; \
+        *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o tectonic.tar.gz "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-${tectonic_triple}.tar.gz"; \
+    echo "${tectonic_sha}  tectonic.tar.gz" | sha256sum -c -; \
+    tar -xzf tectonic.tar.gz; \
+    chmod +x tectonic; \
+    rm tectonic.tar.gz; \
+    curl -fsSL -o officecli "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.165/${officecli_asset}"; \
+    echo "${officecli_sha}  officecli" | sha256sum -c -; \
+    chmod +x officecli
+
 # --- Server build -------------------------------------------------------
 FROM rust:1-trixie AS builder
 
@@ -53,11 +90,15 @@ RUN apt-get update \
     && useradd --uid 10001 --create-home --shell /usr/sbin/nologin tekmeris
 
 COPY --from=builder /src/tekmeris /usr/local/bin/tekmeris
+COPY --from=tools /tools/tectonic /usr/local/bin/tectonic
+COPY --from=tools /tools/officecli /usr/local/bin/officecli
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 ENV TEKMERIS_DATA_DIR=/data \
-    TEKMERIS_BIND=0.0.0.0:8080
+    TEKMERIS_BIND=0.0.0.0:8080 \
+    TEKMERIS_TECTONIC=/usr/local/bin/tectonic \
+    TEKMERIS_OFFICECLI=/usr/local/bin/officecli
 
 VOLUME ["/data"]
 EXPOSE 8080

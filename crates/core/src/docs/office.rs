@@ -89,6 +89,12 @@ impl OfficeCliEngine {
         let env = vec![
             ("HOME".to_string(), work_dir.to_string_lossy().into_owned()),
             ("OFFICECLI_SKIP_UPDATE".to_string(), "1".to_string()),
+            // The program is a .NET executable; without this it refuses to
+            // start on systems that ship no ICU libraries (slim containers).
+            (
+                "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT".to_string(),
+                "1".to_string(),
+            ),
         ];
         match run_limited(
             program,
@@ -394,7 +400,24 @@ fn process_error_message(output: &ProcessOutput) -> String {
     } else {
         return format!("Befehl endete mit Code {:?}", output.exit_code);
     };
-    text.to_string()
+    shorten_error(text)
+}
+
+/// A crashing program can print a stack trace of several kilobytes; the
+/// user only needs its opening lines.
+fn shorten_error(text: &str) -> String {
+    const MAX_LINES: usize = 4;
+    const MAX_CHARS: usize = 600;
+    let head: Vec<&str> = text.lines().take(MAX_LINES).collect();
+    let mut short = head.join("\n");
+    let cut = short.chars().count() > MAX_CHARS || text.lines().count() > MAX_LINES;
+    if short.chars().count() > MAX_CHARS {
+        short = short.chars().take(MAX_CHARS).collect();
+    }
+    if cut {
+        short.push_str(" …");
+    }
+    short
 }
 
 /// Rejects an SVG that could execute script in a browser: a literal
@@ -619,7 +642,7 @@ exit 0
             tmp.path(),
             &format!(
                 r#"
-echo "HOME=$HOME SKIP=$OFFICECLI_SKIP_UPDATE" >> {log}
+echo "HOME=$HOME SKIP=$OFFICECLI_SKIP_UPDATE INV=$DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" >> {log}
 case "$1" in
   create) echo "PK-fake" > deck.pptx; echo '{{"success": true}}' ;;
   *) echo '{{"success": true}}' ;;
@@ -638,8 +661,22 @@ exit 1
         let work_prefix = format!("HOME={}", work.display());
         for line in calls.lines() {
             assert!(line.contains("SKIP=1"), "line was: {line}");
+            assert!(line.contains("INV=1"), "line was: {line}");
             assert!(line.starts_with(&work_prefix), "line was: {line}");
         }
+    }
+
+    #[test]
+    fn long_program_errors_are_cut_to_their_opening_lines() {
+        assert_eq!(shorten_error("kurz"), "kurz");
+        let trace = (1..=40)
+            .map(|i| format!("at frame {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let short = shorten_error(&trace);
+        assert_eq!(short.lines().count(), 4);
+        assert!(short.ends_with(" …"));
+        assert!(shorten_error(&"x".repeat(5000)).chars().count() <= 602);
     }
 
     #[tokio::test]

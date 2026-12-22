@@ -49,6 +49,11 @@ Log. Mit gesetztem `TEKMERIS_TOKEN` wird genau dieser Wert verwendet.
 Der Healthcheck fragt `GET /api/health` ab; `docker compose ps` zeigt den
 Status an.
 
+Für LaTeX- und Office-Dokumente sind Tectonic und OfficeCLI bereits im Image
+enthalten. Für die Mac-App müssen beide einmalig per `scripts/fetch-tools.sh`
+heruntergeladen werden, bevor `tauri build` läuft; das Skript legt sie unter
+`app/src-tauri/binaries/` ab, wie es Tauris `externalBin` erwartet.
+
 Zwei weitere Dienste sind optional und starten nur über ein Profil: `docker
 compose --profile search up -d --build` für die lokale Suche (SearXNG,
 Konfiguration unter `docker/searxng/settings.yml`) und `docker compose
