@@ -97,7 +97,7 @@ impl OpenLegalDataProvider {
     /// The public, human-readable page for a decision identified by
     /// `slug`.
     fn public_url(&self, slug: &str) -> String {
-        format!("{}/case/{}/", self.base_url.trim_end_matches('/'), slug)
+        format!("{}/case/{}", self.base_url.trim_end_matches('/'), slug)
     }
 }
 
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(hit.snippets, vec!["… Kleinunternehmer …".to_string()]);
         assert_eq!(
             hit.url,
-            format!("{}/case/fg-koln-2012-06-26-3-k-296107/", server.uri())
+            format!("{}/case/fg-koln-2012-06-26-3-k-296107", server.uri())
         );
     }
 
@@ -431,7 +431,7 @@ mod tests {
         assert!(!doc.text.contains('<'), "text still had tags: {}", doc.text);
         assert_eq!(
             doc.url,
-            format!("{}/case/fg-koln-2012-06-26-3-k-296107/", server.uri())
+            format!("{}/case/fg-koln-2012-06-26-3-k-296107", server.uri())
         );
     }
 

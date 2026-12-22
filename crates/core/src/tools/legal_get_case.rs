@@ -97,7 +97,11 @@ impl Tool for LegalGetCaseTool {
         drop(registry);
 
         Ok(ToolOutput {
-            content: format!("{header}\n\n{}", format_excerpts(&entries_with_text)),
+            content: format!(
+                "{header}\n\n{}\n\nDas ist der Anfang der Entscheidung. Weitere Stellen, etwa die \
+                 Entscheidungsgründe, findest du mit search_sources.",
+                format_excerpts(&entries_with_text)
+            ),
             summary: format!("Entscheidung gelesen: {}", source.title),
             citations,
             data: json!({

@@ -420,7 +420,7 @@ impl CaseLawProvider for FakeCaseLawProvider {
             date: Some("2012-06-26".to_string()),
             decision_type: Some("Urteil".to_string()),
             snippets: vec!["… Kleinunternehmer …".to_string()],
-            url: "https://de.openlegaldata.io/case/fg-koln-2012-06-26-3-k-296107/".to_string(),
+            url: "https://de.openlegaldata.io/case/fg-koln-2012-06-26-3-k-296107".to_string(),
         }]
         .into_iter()
         .take(limit)
@@ -443,7 +443,7 @@ impl CaseLawProvider for FakeCaseLawProvider {
             decision_type: Some("Urteil".to_string()),
             ecli: Some("ECLI:DE:FGK:2012:0626.3K2961.07.00".to_string()),
             text: "Die Klage wird abgewiesen.".to_string(),
-            url: "https://de.openlegaldata.io/case/fg-koln-2012-06-26-3-k-296107/".to_string(),
+            url: "https://de.openlegaldata.io/case/fg-koln-2012-06-26-3-k-296107".to_string(),
         })
     }
 }

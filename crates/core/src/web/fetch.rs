@@ -115,6 +115,8 @@ pub enum FetchError {
     Timeout,
     #[error("Netzwerkfehler: {0}")]
     Network(String),
+    #[error("der Server antwortete mit dem Fehlercode {0}")]
+    HttpStatus(u16),
     #[error("die Adresse konnte nicht aufgelöst werden")]
     DnsFailure,
     #[error("Seite enthält kein PDF, obwohl eines erwartet wurde")]
@@ -246,6 +248,11 @@ async fn get_following_redirects(
                 .join(location)
                 .map_err(|_| FetchError::Network("invalid redirect location".into()))?;
             continue;
+        }
+
+        // An error page must not be stored as if it were the content.
+        if !resp.status().is_success() {
+            return Err(FetchError::HttpStatus(resp.status().as_u16()));
         }
 
         return Ok((resp, current.to_string()));

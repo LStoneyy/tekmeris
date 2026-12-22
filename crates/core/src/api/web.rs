@@ -76,6 +76,7 @@ fn map_save_error(err: SaveWebSourceError) -> ApiError {
             | FetchError::TooLarge
             | FetchError::Timeout
             | FetchError::DnsFailure
+            | FetchError::HttpStatus(_)
             | FetchError::UnsupportedContentType(_)
             | FetchError::NoContent => ApiError::UnprocessableEntity(fetch_err.to_string()),
             FetchError::Network(e) => ApiError::UnprocessableEntity(format!("Netzwerkfehler: {e}")),

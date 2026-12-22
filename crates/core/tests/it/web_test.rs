@@ -221,6 +221,31 @@ async fn fetch_page_redirect_to_private_address_is_rejected() {
 }
 
 #[tokio::test]
+async fn fetch_page_rejects_an_error_page_instead_of_reading_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/gone"))
+        .respond_with(ResponseTemplate::new(404).set_body_raw(
+            "<html><body><h1>Fehler - Nicht gefunden</h1></body></html>".as_bytes(),
+            "text/html; charset=utf-8",
+        ))
+        .mount(&server)
+        .await;
+
+    let opts = FetchOptions {
+        allow_private: true,
+        ..Default::default()
+    };
+    let err = tekmeris_core::web::fetch_page(&format!("{}/gone", server.uri()), &opts)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        tekmeris_core::web::FetchError::HttpStatus(404)
+    ));
+}
+
+#[tokio::test]
 async fn fetch_page_rejects_body_over_the_limit() {
     let server = MockServer::start().await;
     let big = "x".repeat(6 * 1024 * 1024);
